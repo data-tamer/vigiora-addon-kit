@@ -72,8 +72,9 @@ def test_compose_facts(case):
 @pytest.mark.parametrize("i", range(len(CORPUS["units"]["compose"])))
 def test_check_compose(i):
     case = CORPUS["units"]["compose"][i]
-    text, manifest, compose_path, protected, dockerfiles = case["input"]
-    problems, _ = check_compose(text, manifest, compose_path, protected, dockerfiles.get)
+    text, manifest, compose_path, protected, dockerfiles, server_ports = case["input"]
+    files = {p: (base64.b64decode(v["b64"]) if isinstance(v, dict) else v) for p, v in dockerfiles.items()}
+    problems, _ = check_compose(text, manifest, compose_path, protected, files.get, server_ports)
     assert normall([[p.path, p.message] for p in problems]) == normall(case["output"])
 
 

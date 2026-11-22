@@ -7,8 +7,8 @@ D = "a" * 64
 PINNED = f"python:3.12-slim-bookworm@sha256:{D}"
 
 
-def test_accepts_a_pinned_base_stages_scratch_tmpfs_mounts_and_heredoc_text():
-    f = f"ARG BASE={PINNED}\nFROM ${{BASE}} AS build\nRUN --mount=type=tmpfs,target=/t --network=none <<EOF\nFROM ubuntu\nEOF\nFROM scratch\nCOPY --from=build /app /app\n"
+def test_accepts_a_pinned_base_stages_scratch_local_copies_and_plain_run():
+    f = f"ARG V=1\nFROM {PINNED} AS build\nRUN pip install x \\\n  && true\nFROM scratch\nCOPY --from=build --chown=1:1 /app /app\nADD a.tar /a\n"
     assert check_dockerfile(f).problems == []
 
 
@@ -18,13 +18,35 @@ def test_names_the_line_of_each_problem():
     ]
 
 
-def test_refuses_run_flags_other_than_tmpfs_and_network_none_or_default():
-    for run in ("--mount=type=cache,target=/c x", "--mount=target=/c x", "--network=host x", "--security=insecure x"):
-        assert len(check_dockerfile(f"FROM scratch\nRUN {run}\n").problems) == 1, run
+@pytest.mark.parametrize("f", [
+    "FROM scratch\nRUN --network=none x\n",
+    "FROM scratch\nRUN --mount=type=tmpfs,target=/t x\n",
+    'FROM scratch\nRUN echo "<<X"\n',
+    "# syntax=docker/dockerfile:1\nFROM scratch\n",
+    "#  SYNTAX  =  x\nFROM scratch\n",
+    "\ufeffFROM scratch\n",
+    "ARG B=x\nFROM $B\n",
+    "FROM scratch\nONBUILD RUN x\n",
+    "FROM scratch\nADD https://example.com/x /x\n",
+    "FROM scratch\nRUN a \\\n# c\n  b\n",
+    "FROM scratch\nRUN a \\ \n  b\n",
+    "FROM scratch\nRUN a\rb\n",
+])
+def test_refuses_what_is_outside_the_subset(f):
+    assert check_dockerfile(f).problems, f
 
 
-def test_reports_the_build_arguments_a_from_line_reads():
-    assert check_dockerfile(f"ARG BASE={PINNED}\nFROM ${{BASE}}\n").from_args == ["BASE"]
+def test_a_directive_looking_comment_after_the_first_instruction_is_a_comment():
+    assert check_dockerfile("FROM scratch\n# syntax=x\nRUN true\n").problems == []
+
+
+def test_checks_bytes_as_utf8_without_dropping_a_byte_order_mark():
+    assert "byte order mark" in check_dockerfile(b"\xef\xbb\xbfFROM scratch\n").problems[0]
+    assert check_dockerfile(b"F\xff\xfe").problems == ["The Dockerfile is not UTF-8 text."]
+
+
+def test_does_not_hang_on_flags_separated_by_a_no_break_space():
+    assert check_dockerfile("FROM scratch\nCOPY --link\u00a0--from=x a b\n").problems
 
 
 def test_refuses_an_empty_file_and_one_that_is_too_large():

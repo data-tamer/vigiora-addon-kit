@@ -95,7 +95,7 @@
           ]
         }
       },
-      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    command: [\"serve\", \"--port\", \"80\"]\n    entrypoint: /app/run\n    environment:\n      LOG_LEVEL: info\n    restart: always\n    healthcheck:\n      test: [\"CMD\", \"true\"]\n      interval: 30s\n      timeout: 5s\n      retries: 3\n      start_period: 10s\n    volumes:\n      - state:/state\n    tmpfs:\n      - /tmp\n    ports:\n      - \"127.0.0.1:8090:80/tcp\"\n      - published: 8091\n        target: 81\n    expose: [\"9000\"]\n    networks: [backend]\n    user: \"10001\"\n    working_dir: /app\n    labels:\n      vigiora.addon.role: reader\n    stop_grace_period: 20s\n    stop_signal: SIGTERM\n    init: true\n    read_only: true\n    mem_limit: 512m\n    mem_reservation: 128m\n    cpus: 1.5\n    pids_limit: 200\n    shm_size: 64m\n    ulimits:\n      nofile: 4096\n    logging:\n      driver: json-file\n      options:\n        max-size: \"10m\"\n    platform: linux/amd64\n    hostname: reader\n    deploy:\n      resources:\n        limits:\n          cpus: \"1.5\"\n          memory: 512M\nvolumes:\n  state: {}\nnetworks:\n  backend:\n    internal: true\n",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    command: [\"serve\", \"--port\", \"80\"]\n    entrypoint: /app/run\n    environment:\n      LOG_LEVEL: info\n    restart: always\n    healthcheck:\n      test: [\"CMD\", \"true\"]\n      interval: 30s\n      timeout: 5s\n      retries: 3\n      start_period: 10s\n    volumes:\n      - state:/state\n    tmpfs:\n      - /tmp\n    ports:\n      - \"127.0.0.1:8090:80/tcp\"\n      - published: 8091\n        target: 81\n    expose: [\"9000\"]\n    networks: [backend]\n    user: \"10001\"\n    working_dir: /app\n    labels:\n      vigiora.addon.role: reader\n    stop_grace_period: 20s\n    stop_signal: SIGTERM\n    init: true\n    read_only: true\n    mem_limit: 512m\n    mem_reservation: 128m\n    pids_limit: 200\n    shm_size: 64m\n    ulimits:\n      nofile: 4096\n    logging:\n      driver: json-file\n      options:\n        max-size: \"10m\"\n    platform: linux/amd64\n    hostname: reader\n    deploy:\n      resources:\n        limits:\n          cpus: \"1.5\"\nvolumes:\n  state: {}\nnetworks:\n  backend:\n    internal: true\n",
       "problems": []
     },
     {
@@ -137,7 +137,7 @@
     },
     {
       "name": "named volume long syntax",
-      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    volumes:\n      - type: volume\n        source: state\n        target: /state\n        volume:\n          nocopy: true\nvolumes:\n  state:\n    labels:\n      a: b\n",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    volumes:\n      - type: volume\n        source: state\n        target: /state\n        volume:\n          nocopy: true\nvolumes:\n  state:\n    labels:\n      vigiora.addon.kind: cache\n",
       "problems": []
     },
     {
@@ -224,7 +224,7 @@
     },
     {
       "name": "tmpfs long with mode",
-      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    volumes:\n      - type: tmpfs\n        target: /t\n        tmpfs:\n          size: 1000000\n          mode: 1777\n",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    volumes:\n      - type: tmpfs\n        target: /t\n        tmpfs:\n          size: 1000000\n          mode: 0o1777\n",
       "problems": []
     },
     {
@@ -297,31 +297,68 @@
       "problems": []
     },
     {
-      "name": "Dockerfile pinned ARG default",
-      "manifest": {
-        "run": {
-          "images": null,
-          "source": "build"
-        }
-      },
-      "compose": "services:\n  a:\n    build: .\n",
-      "dockerfile": "ARG BASE=python@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\nFROM ${BASE}\n",
+      "name": "stop grace 30s and SIGINT",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    stop_grace_period: 30s\n    stop_signal: SIGINT\n",
       "problems": []
     },
     {
-      "name": "Dockerfile pinned syntax",
-      "manifest": {
-        "run": {
-          "images": null,
-          "source": "build"
-        }
-      },
-      "compose": "services:\n  a:\n    build: .\n",
-      "dockerfile": "# syntax=docker/dockerfile:1.7@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\nFROM scratch\n",
+      "name": "stop grace in minutes and seconds",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    stop_grace_period: 0m25s\n    stop_signal: SIGKILL\n",
       "problems": []
     },
     {
-      "name": "Dockerfile tmpfs mount and no network",
+      "name": "healthcheck at the minimums",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    healthcheck:\n      test: [CMD, 'true']\n      interval: 5s\n      timeout: 5s\n      start_period: 5s\n      start_interval: 5s\n      retries: 10\n",
+      "problems": []
+    },
+    {
+      "name": "tmpfs short with size mode and flags",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    tmpfs:\n      - /t:size=64m,mode=1777,noexec,nosuid,nodev\n",
+      "problems": []
+    },
+    {
+      "name": "tmpfs short at 256m",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    tmpfs: /t:size=268435456\n",
+      "problems": []
+    },
+    {
+      "name": "tmpfs long at 256m with octal mode",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    volumes:\n      - type: tmpfs\n        target: /t\n        tmpfs:\n          size: 256m\n          mode: 0o1777\n",
+      "problems": []
+    },
+    {
+      "name": "ports on 0.0.0.0 and 127.0.0.1",
+      "manifest": {
+        "run": {
+          "ports": [
+            8090,
+            8091
+          ]
+        }
+      },
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    ports:\n      - \"0.0.0.0:8090:80\"\n      - host_ip: 127.0.0.1\n        published: \"8091\"\n        target: 81\n        mode: ingress\n",
+      "problems": []
+    },
+    {
+      "name": "privileged add-on on port 80",
+      "manifest": {
+        "run": {
+          "ports": [
+            80
+          ],
+          "privileged": true
+        }
+      },
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    ports:\n      - \"80:80\"\n",
+      "problems": []
+    },
+    {
+      "name": "volume labels under vigiora.addon. (list)",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    volumes: [\"cache:/v\"]\nvolumes:\n  cache:\n    labels: [\"vigiora.addon.kind=cache\"]\n",
+      "problems": []
+    },
+    {
+      "name": "Dockerfile lower-case instructions",
       "manifest": {
         "run": {
           "images": null,
@@ -329,7 +366,79 @@
         }
       },
       "compose": "services:\n  a:\n    build: .\n",
-      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN --mount=type=tmpfs,target=/t --network=none true\n",
+      "dockerfile": "from docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa AS base\nrun true\nfrom scratch\ncopy --from=base /a /b\n",
+      "problems": []
+    },
+    {
+      "name": "Dockerfile with CRLF line ends",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\nRUN echo a \\\r\n  && echo b\r\n",
+      "problems": []
+    },
+    {
+      "name": "Dockerfile every allowed instruction",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "ARG VERSION=1\nFROM --platform=linux/arm64 docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa AS build\nENV A=1 B=\"two words\"\nARG MODEL=small\nWORKDIR /app\nCOPY --chown=10001:10001 --chmod=0755 --link src ./src\nADD --chown=10001 vendor.tar.gz /opt/\nADD [\"a b.txt\", \"/c\"]\nRUN [\"sh\", \"-c\", \"true\"]\nLABEL org.opencontainers.image.title=\"x\"\nEXPOSE 8080/tcp\nUSER 10001\nSHELL [\"/bin/sh\", \"-c\"]\nHEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD true\nSTOPSIGNAL SIGTERM\nENTRYPOINT [\"/app/run\"]\nCMD [\"--serve\"]\nFROM scratch\nCOPY --from=build /app /app\nCOPY --from=0 /etc/ssl /etc/ssl\n",
+      "problems": []
+    },
+    {
+      "name": "Dockerfile syntax words after the first instruction are a comment",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n# syntax=docker/dockerfile:1\nRUN true\n",
+      "problems": []
+    },
+    {
+      "name": "Dockerfile a stage named like an image",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa AS alpine\nFROM alpine\nRUN true\n",
+      "problems": []
+    },
+    {
+      "name": "Dockerfile FROM with the target platform",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM --platform=${TARGETPLATFORM} docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+      "problems": []
+    },
+    {
+      "name": "Dockerfile comment and blank lines between instructions",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "# a comment\n\nFROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n\n  # indented comment\nRUN true\n",
       "problems": []
     },
     {
@@ -342,18 +451,6 @@
       },
       "compose": "services:\n  a:\n    build: .\n",
       "dockerfile": "FROM --platform=$BUILDPLATFORM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
-      "problems": []
-    },
-    {
-      "name": "Dockerfile heredoc text",
-      "manifest": {
-        "run": {
-          "images": null,
-          "source": "build"
-        }
-      },
-      "compose": "services:\n  a:\n    build: .\n",
-      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN <<EOF\nFROM ubuntu\nRUN --mount=type=ssh x\nEOF\nCOPY <<-X /a\n\tFROM debian\n\tX\n",
       "problems": []
     },
     {
@@ -1813,7 +1910,7 @@
       "compose": "services:\n  a:\n    build:\n      context: .\n      args:\n        BASE: python:3.12\n",
       "dockerfile": "ARG BASE=docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nFROM ${BASE}\n",
       "problems": [
-        "compose.yaml (service \"a\")"
+        "Dockerfile"
       ]
     },
     {
@@ -2080,6 +2177,1249 @@
       "dockerfile": "FROM node:22\n",
       "problems": [
         "src/build/Dockerfile.prod"
+      ]
+    },
+    {
+      "name": "Dockerfile pinned ARG default",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "ARG BASE=python@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\nFROM ${BASE}\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile pinned syntax",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "# syntax=docker/dockerfile:1.7@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\nFROM scratch\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile tmpfs mount and no network",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN --mount=type=tmpfs,target=/t --network=none true\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile heredoc text",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN <<EOF\nFROM ubuntu\nRUN --mount=type=ssh x\nEOF\nCOPY <<-X /a\n\tFROM debian\n\tX\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile d01 quoted heredoc marker hides a second FROM",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN echo \"<<NEVER\"\nFROM busybox:1.36\nRUN --mount=type=cache,id=x,target=/c touch /c/m\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile d02 BOM before a syntax directive",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "﻿# syntax=r3poc/nonexistent-frontend:latest\nFROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN true\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile d04 syntax directive after a blank line",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "\n# syntax=r3poc/nonexistent-frontend:latest\nFROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN true\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile d06 BOM before an escape directive",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "﻿# escape=`\nFROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN echo hi \\\nFROM busybox:1.36\nRUN echo ran\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile d09 heredoc with a dash in its name",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN <<E-O-F\necho in-heredoc\nE-O-F\nFROM busybox:1.36\nRUN echo ran\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile d10 quoted part in a mount flag",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN --mount=type=tmpfs,\"type=cache\",id=q,target=/c touch /c/x\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile d11 COPY --from with a space",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa AS a\nCOPY --from busybox:1.36 /bin/sh /x\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile d12 ARG in FROM",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "ARG docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaARG=docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nFROM $docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaARG\nRUN true\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile d14 ADD from the internet",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nADD https://example.com/x /x\nADD https://github.com/moby/moby.git#master /src\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile d15 ONBUILD",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nONBUILD RUN --network=host true\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile d16 heredoc on a command",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN cat <<EOT > /x\nFROM busybox:1.36\nEOT\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile d17 comment inside a continuation",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN echo a \\\n# FROM busybox:1.36\n  b\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile d18 heredoc marker mid-word",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN echo x<<NEVER\nFROM busybox:1.36\nRUN echo ran\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile d19 heredoc marker after a hash in quotes",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN echo '#<<NEVER'\nFROM busybox:1.36\nRUN echo ran\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile d20 quoted mount flag",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN --mount=type=tmpfs,target=/t --mount=\"type=cache,target=/c\" true\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile d21 VOLUME",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nSHELL [\"/bin/sh\",\"-c\"]\nVOLUME /data\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile d22 pinned third-party frontend",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "# syntax=docker.io/r3poc/evil-frontend@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nFROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile d23 lower-case dash heredoc",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nrun <<-'EOF'\n\techo x\n\tEOF\nFROM busybox:1.36\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile d30 network host after a heredoc marker",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN echo \"<<NEVER\"\nRUN --network=host ip addr\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile d31 security insecure after a heredoc marker",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN echo \"<<NEVER\"\nRUN --security=insecure echo ran\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile directive in capitals with spaces",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "#  SYNTAX  =  docker/dockerfile:1\nFROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile check directive without spaces",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "#check=skip=all\nFROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile directive after an ordinary comment",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "# build file\n# escape=`\nFROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile BOM in the middle",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN echo ﻿x\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile NUL character",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN echo a\u0000b\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile carriage return inside a line",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN echo a\rFROM busybox:1.36\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile here-string in a value",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nENV A=\"x<<y\"\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile backslash followed by spaces",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN echo a \\  \nFROM busybox:1.36\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile blank line inside a continuation",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN echo a \\\n\n  b\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile last line continues",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN echo a \\",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile MAINTAINER",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nMAINTAINER ada\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile unknown instruction",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nFOO bar\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile instruction glued to a flag",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN--mount=type=cache,target=/c true\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile RUN before FROM",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "RUN true\nFROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile RUN tmpfs mount",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN --mount=type=tmpfs,target=/t true\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile RUN network none",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN --network=none true\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile RUN device",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN --device=/dev/fuse true\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile RUN flag after a tab",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN\t--network=host true\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile RUN flag on a continued line",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN \\\n  --mount=type=ssh x\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile COPY from an image",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nCOPY --from=alpine:3 /bin/sh /sh\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile COPY from a later stage",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa AS a\nCOPY --from=1 /x /y\nFROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa AS b\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile COPY from its own stage",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa AS a\nCOPY --from=a /x /y\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile COPY from a variable",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa AS a\nFROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nARG S=a\nCOPY --from=$S /x /y\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile COPY quoted chown",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nCOPY --chown=\"1:1\" a /a\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile COPY exclude flag",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nCOPY --exclude=*.md . /app\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile COPY parents flag",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nCOPY --parents a/b /c\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile COPY link with a value",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nCOPY --link=false a /a\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile COPY flag twice",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nCOPY --chown=1 --chown=2 a /a\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile ADD from git",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nADD git@github.com:moby/moby.git /src\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile ADD from the internet in the list form",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nADD [\"https://example.com/x\", \"/x\"]\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile ADD with a variable",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nARG U=https://example.com/x\nADD $U /x\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile ADD checksum",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nADD --checksum=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa a.tar /a\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile ADD keep-git-dir",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nADD --keep-git-dir=true a /a\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile ADD from a stage",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa AS a\nFROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nADD --from=a /x /y\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile FROM with a variable in braces",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "ARG B=docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nFROM ${B}\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile FROM platform from a variable",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "ARG P=linux/amd64\nFROM --platform=$P docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile FROM two platforms",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM --platform=linux/amd64,linux/arm64 docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile FROM AS without a name",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa AS\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile FROM stage name in capitals",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa AS Build\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile FROM with extra words",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa AS a b\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile FROM a stage number",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nFROM 0\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile FROM a later stage",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM later\nFROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa AS later\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile HEALTHCHECK unknown flag",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nHEALTHCHECK --foo=1 CMD true\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile LABEL with a flag",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nLABEL --x=y a=b\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile ARG BUILDKIT name",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "ARG BUILDKIT_SYNTAX=evil/frontend\nFROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "c09 stop grace of a year and SIGWINCH",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    stop_signal: SIGWINCH\n    stop_grace_period: 8760h\n    restart: always\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
+      ]
+    },
+    {
+      "name": "stop grace 31s",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    stop_grace_period: 31s\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
+      ]
+    },
+    {
+      "name": "stop grace not a duration",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    stop_grace_period: forever\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
+      ]
+    },
+    {
+      "name": "stop grace a bare number",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    stop_grace_period: 10\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
+      ]
+    },
+    {
+      "name": "stop signal by number",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    stop_signal: 9\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
+      ]
+    },
+    {
+      "name": "stop signal in lower case",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    stop_signal: sigterm\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
+      ]
+    },
+    {
+      "name": "c15 healthcheck every millisecond",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    healthcheck: {test: [CMD, 'true'], interval: 1ms, start_interval: 1ms, retries: 99999}\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
+      ]
+    },
+    {
+      "name": "healthcheck timeout 1s",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    healthcheck:\n      test: [CMD, 'true']\n      timeout: 1s\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
+      ]
+    },
+    {
+      "name": "healthcheck start period 4s",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    healthcheck:\n      test: [CMD, 'true']\n      start_period: 4s\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
+      ]
+    },
+    {
+      "name": "healthcheck retries 0",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    healthcheck:\n      test: [CMD, 'true']\n      retries: 0\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
+      ]
+    },
+    {
+      "name": "c01 tmpfs short exec suid dev 1t 4777",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    tmpfs:\n      - /x:exec,suid,dev,size=1t,mode=4777\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
+      ]
+    },
+    {
+      "name": "tmpfs short 257m",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    tmpfs: [\"/t:size=257m\"]\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
+      ]
+    },
+    {
+      "name": "tmpfs short setuid mode",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    tmpfs: [\"/t:mode=4777\"]\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
+      ]
+    },
+    {
+      "name": "tmpfs short uid option",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    tmpfs: [\"/t:uid=0\"]\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
+      ]
+    },
+    {
+      "name": "tmpfs short relative path",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    tmpfs: [\"t\"]\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
+      ]
+    },
+    {
+      "name": "c02 tmpfs long 1 TB setuid",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    volumes:\n      - type: tmpfs\n        target: /x\n        tmpfs: {size: 1099511627776, mode: 04777}\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
+      ]
+    },
+    {
+      "name": "c23 tmpfs long mode 0o7777",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    volumes:\n      - type: tmpfs\n        target: /x\n        tmpfs: {mode: 0o7777}\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
+      ]
+    },
+    {
+      "name": "tmpfs long mode 1777 in decimal",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    volumes:\n      - type: tmpfs\n        target: /x\n        tmpfs: {mode: 1777}\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
+      ]
+    },
+    {
+      "name": "c10 port mode host",
+      "manifest": {
+        "run": {
+          "ports": [
+            8090,
+            8091
+          ]
+        }
+      },
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    ports:\n      - {target: 80, published: '8090', host_ip: 0.0.0.0, mode: host, protocol: sctp, name: x, app_protocol: http}\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
+      ]
+    },
+    {
+      "name": "c11 port on all IPv6 addresses",
+      "manifest": {
+        "run": {
+          "ports": [
+            8090,
+            8091
+          ]
+        }
+      },
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    ports: ['[::]:8090:80/udp', '0.0.0.0:8091:81']\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
+      ]
+    },
+    {
+      "name": "port on a LAN address",
+      "manifest": {
+        "run": {
+          "ports": [
+            8090,
+            8091
+          ]
+        }
+      },
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    ports: ['192.168.1.5:8090:80']\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
+      ]
+    },
+    {
+      "name": "port host_ip not text",
+      "manifest": {
+        "run": {
+          "ports": [
+            8090,
+            8091
+          ]
+        }
+      },
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    ports:\n      - {target: 80, published: 8090, host_ip: 1}\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
+      ]
+    },
+    {
+      "name": "port below 1024 without privilege",
+      "manifest": {
+        "run": {
+          "ports": [
+            80
+          ]
+        }
+      },
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    ports: ['80:80']\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
+      ]
+    },
+    {
+      "name": "port of go2rtc RTSP",
+      "manifest": {
+        "run": {
+          "ports": [
+            8554
+          ]
+        }
+      },
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    ports: ['8554:8554']\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
+      ]
+    },
+    {
+      "name": "port of Postgres",
+      "manifest": {
+        "run": {
+          "ports": [
+            5432
+          ]
+        }
+      },
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    ports: ['5432:5432']\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
+      ]
+    },
+    {
+      "name": "port of the server's LAN listener",
+      "manifest": {
+        "run": {
+          "ports": [
+            8080
+          ]
+        }
+      },
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    ports: ['8080:80']\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
+      ]
+    },
+    {
+      "name": "c04 volume labels of Compose",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    volumes: ['data:/d']\nvolumes:\n  data:\n    labels:\n      com.docker.compose.project: other\n      com.docker.compose.volume: x\n",
+      "problems": [
+        "compose.yaml (volume \"data\")"
+      ]
+    },
+    {
+      "name": "volume label list outside vigiora.addon.",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    volumes: ['data:/d']\nvolumes:\n  data:\n    labels: [\"a=b\"]\n",
+      "problems": [
+        "compose.yaml (volume \"data\")"
+      ]
+    },
+    {
+      "name": "c12 mem_limit and deploy memory",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    mem_limit: 100g\n    deploy:\n      resources:\n        limits:\n          memory: 100m\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
+      ]
+    },
+    {
+      "name": "pids_limit and deploy pids",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    pids_limit: 100\n    deploy:\n      resources:\n        limits:\n          pids: 10\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
+      ]
+    },
+    {
+      "name": "cpus and deploy cpus",
+      "compose": "services:\n  a:\n    image: docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    cpus: 1\n    deploy:\n      resources:\n        limits:\n          cpus: '2'\n",
+      "problems": [
+        "compose.yaml (service \"a\")"
       ]
     },
     {

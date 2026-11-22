@@ -166,9 +166,8 @@ def validate_addon(raw_files: RepoFiles) -> ValidationResult:
                 add(cpath, f"{cpath} is not valid UTF-8 text.")
             else:
                 # The Dockerfiles a build service uses are read from the same file set (load_dir keeps them under their repository paths).
-                def source(p: str) -> str | None:
-                    b = files.get(p)
-                    return None if b is None else b.decode("utf-8-sig", errors="replace")
+                def source(p: str) -> bytes | None:
+                    return files.get(p)
 
                 problems.extend(check_compose(t, manifest, cpath, (), source)[0])
 

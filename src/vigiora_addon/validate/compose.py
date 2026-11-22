@@ -31,9 +31,25 @@ MAX_NOFILE = 65536
 #: A compose service, volume or network name: once the server joins it to the add-on's id with "__", no two add-ons' names meet.
 NAME_RE = re.compile(r"[a-z][a-z0-9-]{0,30}")
 #: Variables the author may not set (the server's, Docker's, Compose's and BuildKit's own).
+#: Host ports an unprivileged add-on may never publish: Vigiora Server's own (LAN listener 8080, LAN-direct TLS 8444,
+#: tunnel origin 18443, cloudflared metrics 20241, mesh 41641), go2rtc's (1984 API, 8554 RTSP, 8555 WebRTC) and Postgres
+#: (5432). A server adds the ports it actually listens on; the cloud and the Kit check this fixed list.
+RESERVED_PORTS = (1984, 5432, 8080, 8444, 8554, 8555, 18443, 20241, 41641)
+MAX_STOP_GRACE_NS = 30e9
+MIN_HEALTH_NS = 5e9
+MAX_HEALTH_RETRIES = 10
+MAX_TMPFS_BYTES = 256 * 1024 * 1024
+MAX_TMPFS_MODE = 0o1777
+_STOP_SIGNALS = frozenset(("SIGTERM", "SIGINT", "SIGQUIT", "SIGKILL"))
+_TMPFS_FLAGS = frozenset(("noexec", "nosuid", "nodev", "ro", "rw"))
+_DURATION = re.compile(r"([0-9]+(\.[0-9]+)?(h|m|s|ms|us|ns))+")
+_DURATION_TERM = re.compile(r"([0-9]+(?:\.[0-9]+)?)(ms|us|ns|h|m|s)")
+_DURATION_UNIT_NS = {"h": 3600e9, "m": 60e9, "s": 1e9, "ms": 1e6, "us": 1e3, "ns": 1.0}
+_OCTAL = re.compile(r"0?[0-7]{1,4}")
+_SIZE = re.compile(r"([0-9]+)([kmg]?)")
 _RESERVED_ENV_PREFIXES = ("DOCKER_", "COMPOSE_", "BUILDKIT_", "VIGIORA_", "HAL_")
 #: Reads a file of the repository by its repository path (slash-separated, from the top), or None when there is none.
-FileSource = Callable[[str], "str | None"]
+FileSource = Callable[[str], "str | bytes | None"]
 EXTRA_KEYS = ("cap_add", "devices", "security_opt", "volumes_from", "device_cgroup_rules")
 
 _SERVICE_KEYS_ALL = frozenset((
@@ -408,6 +424,53 @@ def _parse_short_mount(raw: str) -> tuple[_Mount | None, str]:
     return _Mount("bind" if _is_path_source(src) else "volume", src, parts[0]), ""
 
 
+def _cut(s: str, sep: str) -> tuple[str, str, bool]:
+    i = s.find(sep)
+    return (s, "", False) if i < 0 else (s[:i], s[i + len(sep):], True)
+
+
+def _parse_duration(v: Any) -> float | None:
+    """A compose duration ("30s", "1m30s") in nanoseconds; only text, and not past what a 64-bit count of nanoseconds holds."""
+    if not isinstance(v, str):
+        return None
+    t = v.strip()
+    if not _DURATION.fullmatch(t):
+        return None
+    total = 0.0
+    for m in _DURATION_TERM.finditer(t):
+        total += float(m.group(1)) * _DURATION_UNIT_NS[m.group(2)]
+    return None if total > 9223372036854775807 else total
+
+
+def _tmpfs_size(v: Any) -> int | None:
+    """A tmpfs size: a whole number of bytes, or text with k, m or g (wrapping like a 64-bit count, as the server's does)."""
+    if _is_num(v):
+        return int(v) if math.isfinite(v) and float(v).is_integer() and 0 <= v < 2.0 ** 63 else None
+    if not isinstance(v, str):
+        return None
+    m = _SIZE.fullmatch(v.strip().lower())
+    if not m:
+        return None
+    n = int(m.group(1))
+    if n > 9223372036854775807:
+        return None
+    n <<= {"": 0, "k": 10, "m": 20, "g": 30}[m.group(2)]
+    return (n + 2 ** 63) % 2 ** 64 - 2 ** 63
+
+
+def _short_port_ip(raw: str) -> str:
+    """The host address of a short-form port ("ip:host:container" or "[v6]:host:container"), "" when it has none."""
+    s = raw.strip()
+    slash = s.find("/")
+    if slash >= 0:
+        s = s[:slash]
+    if s.startswith("["):
+        j = s.find("]")
+        return s[1:j] if j >= 0 else "?"
+    parts = s.split(":")
+    return parts[0] if len(parts) == 3 else ""
+
+
 def _is_whole(v: Any, lo: float, hi: float = math.inf) -> bool:
     return _is_num(v) and math.isfinite(v) and float(v).is_integer() and lo <= v <= hi
 
@@ -525,13 +588,14 @@ def _env_key_problem(k: str, gpu: bool) -> str:
 
 
 class _Rules:
-    def __init__(self, manifest: dict, compose_path: str, protected: Iterable[str], services: dict, files: FileSource | None) -> None:
+    def __init__(self, manifest: dict, compose_path: str, protected: Iterable[str], services: dict, files: FileSource | None, server_ports: Iterable[int] = ()) -> None:
         self.m = manifest
         self.run = manifest["run"]
         self.cp = compose_path
         self.protected = tuple(protected)
         self.services = services
         self.files = files
+        self.server_ports = tuple(server_ports)
         self.volumes: set[str] = set()
         self.networks: set[str] = set()
         self.problems: list[Problem] = []
@@ -565,6 +629,8 @@ class _Rules:
                 for k in _keys(d):
                     if k != "labels":
                         self.add(where, f'Volume "{name}" sets "{k}". An add-on\'s volume may only have labels: the server creates it for the add-on alone.')
+                    else:
+                        self.volume_labels(name, where, d[k])
         nets = root.get("networks")
         if nets is not None:
             if not is_rec(nets):
@@ -664,6 +730,7 @@ class _Rules:
             self.add(where, f'The pids_limit of service "{name}" must be a whole number of at least 1 (no -1: unlimited is not allowed).')
         if "ulimits" in svc:
             self.ulimits(name, where, svc["ulimits"])
+        self.service_limits(name, where, svc)
         if is_rec(svc.get("healthcheck")):
             for k in _keys(svc["healthcheck"]):
                 if k not in _HEALTHCHECK_KEYS:
@@ -713,7 +780,7 @@ class _Rules:
         return has_build
 
     def dockerfile(self, name: str, where: str, spec: _Build) -> None:
-        """Checks the Dockerfile a build service uses, and that the compose file sets no build argument a FROM line reads."""
+        """Checks the Dockerfile a build service uses."""
         p = _dockerfile_path_of(self.cp, spec)
         text = self.files(p) if self.files else None
         if text is None:
@@ -722,9 +789,6 @@ class _Rules:
         c = check_dockerfile(text)
         for msg in c.problems:
             self.add(p, msg)
-        for a in c.from_args:
-            if a in spec.args:
-                self.add(where, f'Service "{name}" sets the build argument {a}, which {p} reads in a FROM line: the base image would not be the pinned one. Remove it from build.args.')
 
     def labels(self, name: str, where: str, v: Any) -> None:
         def check(k: str) -> None:
@@ -886,22 +950,138 @@ class _Rules:
             self.add(where, f'The networks of service "{name}" must be a list or a mapping.')
 
     def ports(self, name: str, where: str, v: Any) -> None:
+        """Every published host port is in run.ports; for an unprivileged add-on it is 1024 or above and not one of
+        the server's; the host address is absent, 0.0.0.0 or 127.0.0.1; no long-syntax mode: host."""
         if v is None:
             return
         if not isinstance(v, list):
             self.add(where, f'The ports of service "{name}" must be a list.')
             return
+        allowed = set(self.run.get("ports") or [])
+        priv = bool(self.run.get("privileged"))
+
+        def bad(msg: str) -> None:
+            self.add(where, f'Service "{name}": {msg}')
+
         for e in v:
+            ip = ""
+            mode = ""
             if is_rec(e):
                 for k in _keys(e):
                     if k not in _PORT_LONG_KEYS:
                         self.add(where, f'A port of service "{name}" uses "{k}", which add-ons may not use.')
-        allowed = set(self.run.get("ports") or [])
-        for hp in _published_ports(v, lambda msg: self.add(where, f'Service "{name}": {msg}')):
-            if self.run.get("network") == "none":
-                self.add(where, f'Service "{name}" publishes port {_num(hp)}, but run.network is none.')
-            elif hp not in allowed:
-                self.add(where, f'Service "{name}" publishes port {_num(hp)}, which is not listed in run.ports of the manifest.')
+                if isinstance(e.get("host_ip"), str):
+                    ip = e["host_ip"]
+                elif "host_ip" in e:
+                    ip = "?"
+                if isinstance(e.get("mode"), str):
+                    mode = e["mode"]
+            elif isinstance(e, str):
+                ip = _short_port_ip(e)
+            ports = _published_ports([e], bad)
+            if mode == "host":
+                self.add(where, f'A port of service "{name}" uses mode: host, which add-ons may not use.')
+            if ip != "" and ip not in ("0.0.0.0", "127.0.0.1"):
+                self.add(where, f'A port of service "{name}" is published on the address {ip}; only 0.0.0.0 or 127.0.0.1 (or none) is allowed.')
+            for hp in ports:
+                if self.run.get("network") == "none":
+                    self.add(where, f'Service "{name}" publishes port {_num(hp)}, but run.network is none.')
+                elif hp not in allowed:
+                    self.add(where, f'Service "{name}" publishes port {_num(hp)}, which is not listed in run.ports of the manifest.')
+                elif priv:
+                    continue
+                elif hp < 1024:
+                    self.add(where, f'Service "{name}" publishes port {_num(hp)}; ports below 1024 need run.privileged: true.')
+                elif hp in RESERVED_PORTS or hp in self.server_ports:
+                    self.add(where, f'Service "{name}" publishes port {_num(hp)}, which Vigiora Server or its streams use.')
+
+    def service_limits(self, name: str, where: str, svc: dict) -> None:
+        """Stop, healthcheck and tmpfs limits, and one key per limit."""
+        if "stop_grace_period" in svc:
+            d = _parse_duration(svc["stop_grace_period"])
+            if d is None or d <= 0 or d > MAX_STOP_GRACE_NS:
+                self.add(where, f'The stop_grace_period of service "{name}" must be a duration up to 30s (for example "10s").')
+        if "stop_signal" in svc and not (isinstance(svc["stop_signal"], str) and svc["stop_signal"] in _STOP_SIGNALS):
+            self.add(where, f'The stop_signal of service "{name}" must be SIGTERM, SIGINT, SIGQUIT or SIGKILL.')
+        hc = svc.get("healthcheck")
+        if is_rec(hc):
+            for k in ("interval", "timeout", "start_period", "start_interval"):
+                if k in hc:
+                    d = _parse_duration(hc[k])
+                    if d is None or d < MIN_HEALTH_NS:
+                        self.add(where, f'The healthcheck {k} of service "{name}" must be a duration of at least 5s.')
+            if "retries" in hc and not _is_whole(hc["retries"], 1, MAX_HEALTH_RETRIES):
+                self.add(where, f'The healthcheck retries of service "{name}" must be a whole number from 1 to {MAX_HEALTH_RETRIES}.')
+        if "tmpfs" in svc:
+            t = svc["tmpfs"]
+            lst: list = []
+            if isinstance(t, str):
+                lst = [t]
+            elif isinstance(t, list):
+                lst = t
+            else:
+                self.add(where, f'The tmpfs of service "{name}" must be a path or a list of paths.')
+            for e in lst:
+                if not isinstance(e, str):
+                    self.add(where, f'The tmpfs of service "{name}" must be text.')
+                    continue
+                target, opts, _ = _cut(e, ":")
+                if not target.startswith("/"):
+                    self.add(where, f'The tmpfs "{e}" of service "{name}" must be an absolute path in the container.')
+                if opts != "":
+                    self.tmpfs_options(name, where, e, opts)
+        # One key per limit: Compose refuses two different values, and the server caps the one the author used.
+        dep = svc.get("deploy") if is_rec(svc.get("deploy")) else None
+        res = dep.get("resources") if dep is not None and is_rec(dep.get("resources")) else None
+        lim = res.get("limits") if res is not None and is_rec(res.get("limits")) else {}
+        for a, b in (("mem_limit", "memory"), ("pids_limit", "pids"), ("cpus", "cpus")):
+            if a in svc and b in lim:
+                self.add(where, f'Service "{name}" sets both {a} and deploy.resources.limits.{b}; set one.')
+
+    def tmpfs_options(self, name: str, where: str, entry: str, opts: str) -> None:
+        """The options of a short-form tmpfs ("/t:size=64m,mode=1777")."""
+        for o in opts.split(","):
+            k, v, has_v = _cut(o, "=")
+            if k == "size" and has_v:
+                n = _tmpfs_size(v)
+                if n is None or n > MAX_TMPFS_BYTES:
+                    self.add(where, f'The tmpfs "{entry}" of service "{name}" has a size over 256m (or one that could not be read).')
+            elif k == "mode" and has_v:
+                if not _OCTAL.fullmatch(v):
+                    self.add(where, f'The tmpfs "{entry}" of service "{name}" has a mode that is not octal.')
+                elif int(v, 8) > MAX_TMPFS_MODE:
+                    self.add(where, f'The tmpfs "{entry}" of service "{name}" has the mode {v}; at most 1777 (no setuid or setgid).')
+            elif not has_v and k in _TMPFS_FLAGS:
+                pass
+            else:
+                self.add(where, f'The tmpfs "{entry}" of service "{name}" uses the option "{o}"; only size (up to 256m), mode (up to 1777), noexec, nosuid, nodev, ro and rw are allowed.')
+
+    def long_tmpfs(self, name: str, where: str, t: dict) -> None:
+        """The tmpfs: options of a long-form mount."""
+        if "size" in t:
+            n = _tmpfs_size(t["size"])
+            if n is None or n > MAX_TMPFS_BYTES:
+                self.add(where, f'A tmpfs of service "{name}" has a size over 256m (or one that could not be read).')
+        if "mode" in t and not _is_whole(t["mode"], 0, MAX_TMPFS_MODE):
+            self.add(where, f'A tmpfs of service "{name}" has the mode {_show(t["mode"])}; at most 0o1777, written in octal (0o1777), with no setuid or setgid.')
+
+    def volume_labels(self, vol: str, where: str, v: Any) -> None:
+        """A volume's labels, like a service's, are under LABEL_PREFIX."""
+        def check(k: str) -> None:
+            if not k.startswith(LABEL_PREFIX) or len(k) == len(LABEL_PREFIX):
+                self.add(where, f'Volume "{vol}" sets the label "{k}"; an add-on\'s labels must start with "{LABEL_PREFIX}".')
+
+        if is_rec(v):
+            for k in _keys(v):
+                check(k)
+        elif isinstance(v, list):
+            for e in v:
+                if not isinstance(e, str):
+                    self.add(where, f'The labels of volume "{vol}" must be text.')
+                else:
+                    check(_cut(e, "=")[0])
+        elif v is not None:
+            self.add(where, f'The labels of volume "{vol}" must be a mapping or a list.')
 
     def mount(self, name: str, where: str, e: Any) -> None:
         """Checks one volumes: entry. Without run.privileged only declared named volumes and tmpfs may be mounted: no
@@ -938,6 +1118,8 @@ class _Rules:
 
             sub("volume", ["nocopy"])
             sub("tmpfs", ["size", "mode"])
+            if is_rec(e.get("tmpfs")):
+                self.long_tmpfs(name, where, e["tmpfs"])
             if "bind" in e:
                 if ms.type != "bind" or not priv:
                     self.add(where, f'A volume of service "{name}" sets bind options, which need a bind mount and run.privileged: true.')
@@ -989,19 +1171,23 @@ class _Rules:
 
 
 def check_compose(
-    text: str, manifest: dict, compose_path: str, protected: Iterable[str] = (), files: FileSource | None = None
+    text: str, manifest: dict, compose_path: str, protected: Iterable[str] = (), files: FileSource | None = None,
+    server_ports: Iterable[int] = (),
 ) -> tuple[list[Problem], ComposeFacts | None]:
     """The compose rules against the manifest the file belongs to.
 
     `compose_path` is used for the problem paths and to read relative paths. `protected` are host paths only a
     server knows (its data and recordings folders); the cloud and the kit leave them out, a server adds them.
+    `server_ports` are the host ports a server itself listens on (added to RESERVED_PORTS). `files` reads the
+    repository's other files: the Dockerfiles a build service uses are checked through it (a Dockerfile it cannot
+    find is a problem).
     """
     data, problem = _parse(text)
     if problem:
         return [Problem(compose_path, problem)], None
     if not is_rec(data) or not is_rec(data.get("services")) or len(data["services"]) == 0:
         return [Problem(compose_path, 'The compose file must have a "services:" section with at least one service.')], None
-    r = _Rules(manifest, compose_path, protected, data["services"], files)
+    r = _Rules(manifest, compose_path, protected, data["services"], files, server_ports)
     r.top_level(data)
     dollars: list[str] = []
     _dollar_paths(data, "", dollars)
