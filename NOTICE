@@ -1,0 +1,8 @@
+Vigiora Add-on Kit
+Copyright 2026 Vigiora add-on authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The file src/vigiora_addon/schema/manifest.schema.json and the rules in src/vigiora_addon/validate
+follow the add-on manifest format version 1 published by Vigiora. The protocol client was written
+from the public description of the protocol, not copied from any other code.

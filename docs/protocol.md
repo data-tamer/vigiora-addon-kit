@@ -1,0 +1,30 @@
+# The protocol the client speaks
+
+This is what `Client` sends to Vigiora Server 1.7.0, so you can see what happens on the wire. You do not need it to write an add-on: use the client.
+
+Everything is JSON over HTTP. Errors are `{"error": "message"}`. An add-on first enrols with the server's enrolment key and gets a token that starts with `hal_`. It sends the token as `Authorization: Bearer hal_...` on every other call. The token is valid until an admin revokes it.
+
+| Client method | Request | Notes |
+|---|---|---|
+| `enroll()` | `POST /api/hal/enroll` `{enroll_key, service_name, hostname, monitor_id?}` | 400 missing field, 401 wrong key, 429 too many tries, 503 enrolment is off. Answer: `{token, id, service_name, monitor_id, enrolled_at}`. |
+| `whoami()` | `GET /api/hal/whoami` | |
+| `assignments()` | `GET /api/hal/my-assignments` | `{monitors: [ids]}`. A token bound to one camera gets it when nothing is assigned. |
+| `config()` | `GET /api/hal/my-config` | `{service_name, config, desired_state, restart_requested_at}`. |
+| `camera_config()` | `GET /api/hal/my-monitor-config` | `{service_name, monitors: {id: {key: value}}}`. 404 on a server older than 1.6.10. |
+| `stream_config(id)` | `GET /api/hal/stream-config?monitor_id=` | 403 for a token bound to another camera, 404 unknown camera. |
+| `post_event(...)` | `POST /api/hal/events` `{label, monitor_id?, payload?, detection?}` | At most 4 MB. `detection` only for Vigiora's own detection services. A `monitor_id` that does not exist is stored as none. |
+| `post_metrics(...)`, `heartbeat()` | `POST /api/hal/metrics` | All fields optional. |
+
+401 on any call after enrolment means the token is unknown or revoked. Do not retry in a loop.
+
+## Why the paths say "hal"
+
+The server grew this protocol for its own vision modules ("HAL"). Add-ons use it unchanged, so the paths and the `HAL_*` environment names stay. The kit hides them. When the server gets a dedicated add-on API, the client will use it and your code will not change.
+
+## What the polling events are made of
+
+`events()` calls `assignments()`, `config()` and `camera_config()` on every poll, compares them with the last answers, and yields `addon.assignment_changed` and `addon.config_updated` for what changed. A change reaches the add-on within one poll interval (30 seconds by default).
+
+## Planned, not available
+
+A server-sent event stream for add-ons, delivering the events an add-on lists in its manifest (such as `motion.started` or `camera.updated`) at once and without polling. The server does not have it, and its address and format are not decided. `events(source="stream")` raises `NotImplementedError` until then.

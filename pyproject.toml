@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vigiora-addon-kit"
+version = "0.1.0"
+description = "Vigiora Add-on Kit: a small client for the add-on protocol, a fake Vigiora server for tests, and the manifest checks the Vigiora cloud runs."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Vigiora add-on authors" }]
+keywords = ["vigiora", "add-on", "cctv", "plugin"]
+classifiers = [
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Python :: 3",
+  "Topic :: Software Development :: Libraries",
+]
+# The client and the fake server use only the standard library. The manifest checks read YAML.
+dependencies = ["PyYAML>=6.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+vigiora-addon = "vigiora_addon.cli:main"
+
+# Lets `pytest` find the fixtures in vigiora_addon.testing without an import in conftest.py.
+[project.entry-points.pytest11]
+vigiora_addon = "vigiora_addon.testing.pytest_plugin"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["vigiora_addon*"]
+
+[tool.setuptools.package-data]
+vigiora_addon = ["py.typed", "schema/*.json", "_template/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"
