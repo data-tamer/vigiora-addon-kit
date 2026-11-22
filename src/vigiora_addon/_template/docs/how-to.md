@@ -9,7 +9,7 @@ Hello Add-on posts a result with the label `hello` for every camera you assign t
 ## Set it up
 
 1. Install the add-on from the Add-ons page of your Vigiora server.
-2. Open the HAL page of the server and find `hello-addon`. It appears there once it has enrolled.
+2. Open the Add-ons page of the server and find `hello-addon`. It shows up there once it has enrolled.
 3. Assign the cameras you want it to greet.
 
 ![Placeholder screenshot of the add-on's page](../images/screenshot-1.png)
@@ -26,7 +26,7 @@ A change to the assigned cameras or to `GREETING` is picked up within one pollin
 
 ## Stop it
 
-Use Stop on the add-on's HAL page. It stays enrolled and keeps checking in, but posts nothing until you press Start.
+Use Stop on the add-on on the Add-ons page. It stays enrolled and keeps checking in, but posts nothing until you press Start.
 
 ## Permissions
 
@@ -34,5 +34,5 @@ It asks for `cameras:read` (to know which cameras are assigned) and `events:writ
 
 ## Troubleshooting
 
-- **It does not appear on the HAL page.** Check the container's logs. "cannot enrol yet" means it cannot reach the server; "enrolment refused" means the key is wrong.
+- **It does not appear on the Add-ons page.** Check the container's logs. "cannot enrol yet" means it cannot reach the server; "enrolment refused" means the key is wrong.
 - **It appears but posts nothing.** No cameras are assigned to it, or it is stopped.

@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from vigiora_addon.validate import (
-    compare_semver, compose_facts, is_semver, sensitive_source, validate_addon, validate_manifest_object,
+    check_compose, compare_semver, compose_facts, is_semver, sensitive_source, validate_addon, validate_manifest_object,
 )
 
 CORPUS = json.loads(gzip.decompress((Path(__file__).parent / "parity" / "corpus.json.gz").read_bytes()))
@@ -41,6 +41,7 @@ def normall(pairs):
 def test_corpus_is_the_expected_size():
     assert CORPUS["source"]["repository"] == "vigiora-cloud"
     assert len(CORPUS["repos"]) >= 250
+    assert len(CORPUS["units"]["compose"]) >= 150  # at least the shared compose cases
 
 
 @pytest.mark.parametrize("i", range(len(CORPUS["repos"])))
@@ -63,13 +64,23 @@ def test_manifest_object(i):
 def test_compose_facts(case):
     f = compose_facts(case["input"])
     want = case["output"]
-    assert (f.images, f.build_services, f.privileged, f.host_network, f.extras) == (
-        want["images"], want["buildServices"], want["privileged"], want["hostNetwork"], want["extras"])
+    assert (f.images, f.build_services, f.privileged, f.host_network, f.extras, f.absolute_mounts, f.gpu) == (
+        want["images"], want["buildServices"], want["privileged"], want["hostNetwork"], want["extras"],
+        want["absoluteMounts"], want["gpu"])
+
+
+@pytest.mark.parametrize("i", range(len(CORPUS["units"]["compose"])))
+def test_check_compose(i):
+    case = CORPUS["units"]["compose"][i]
+    text, manifest, compose_path, protected = case["input"]
+    problems, _ = check_compose(text, manifest, compose_path, protected)
+    assert normall([[p.path, p.message] for p in problems]) == normall(case["output"])
 
 
 @pytest.mark.parametrize("case", CORPUS["units"]["sensitive"])
 def test_sensitive_source(case):
-    assert sensitive_source(case["input"]) == case["output"]
+    source, protected = (case["input"], []) if isinstance(case["input"], str) else case["input"]
+    assert sensitive_source(source, protected) == case["output"]
 
 
 @pytest.mark.parametrize("case", CORPUS["units"]["isSemver"])

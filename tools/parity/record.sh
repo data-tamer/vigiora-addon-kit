@@ -31,7 +31,8 @@ vi.mock('$PKG/src/compose', async (orig: any) => {
   const m: any = await orig();
   return { ...m,
     composeFacts: (t: string) => { const r = m.composeFacts(t); rec('facts', t, r); return r; },
-    sensitiveSource: (s: string) => { const r = m.sensitiveSource(s); rec('sensitive', s, r); return r; } };
+    checkCompose: (t: string, mf: unknown, p: string, prot?: string[]) => { const r = m.checkCompose(t, mf, p, prot); rec('compose', [t, mf, p, prot ?? []], flat(r.problems)); return r; },
+    sensitiveSource: (s: string, prot?: string[]) => { const r = m.sensitiveSource(s, prot); rec('sensitive', prot && prot.length ? [s, prot] : s, r); return r; } };
 });
 vi.mock('$PKG/src/semver', async (orig: any) => {
   const m: any = await orig();

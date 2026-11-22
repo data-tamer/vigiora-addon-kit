@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vigiora-addon-kit"
-version = "0.1.0"
+version = "0.2.0"
 description = "Vigiora Add-on Kit: a small client for the add-on protocol, a fake Vigiora server for tests, and the manifest checks the Vigiora cloud runs."
 readme = "README.md"
 requires-python = ">=3.10"

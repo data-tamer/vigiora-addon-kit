@@ -139,13 +139,13 @@ vigiora-addon run-fake [--cameras N] [--port P] [--key K] [--service NAME] [--da
 vigiora-addon new <dir> [--id ID] [--name NAME]
 ```
 
-`validate` prints every problem with the field and a plain sentence, then warnings (a reserved id, a missing Dockerfile) and what will be flagged to the reviewer (privileged mode, host networking, extra permissions in the compose file). It cannot check that the id is yours or that the version is higher than your last approved one: only the cloud knows.
+`validate` prints every problem with the field and a plain sentence, then warnings (a reserved id, a missing Dockerfile) and what will be flagged to the reviewer (privileged mode, host networking, extra permissions, paths on the machine and graphics card access in the compose file). It cannot check that the id is yours or that the version is higher than your last approved one: only the cloud knows.
 
 The checks are a port of the cloud's validator. `MIRRORS.md` says which commit, how agreement is tested, and where the two differ.
 
 ## What is stable
 
-This is version 0.1.0. The package follows semantic versioning, and below 1.0 a minor version may still change things, with a note in `CHANGELOG.md`.
+This is version 0.2.0. The package follows semantic versioning, and below 1.0 a minor version may still change things, with a note in `CHANGELOG.md`.
 
 - **Stable:** the `Client` methods above, the environment names, the event types and their `data` keys, the `FakeVigiora` methods listed above, the three CLI commands.
 - **Mirror, may change with the cloud:** `vigiora_addon.validate`. Function names are stable. Messages and rules follow the cloud.

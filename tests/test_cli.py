@@ -65,6 +65,16 @@ def test_validate_json(new_addon, capsys):
     assert d["ok"] is False and "privileged" in d["problems"][0]["message"] and "the compose file sets privileged" in d["reviewer_flags"]
 
 
+def test_validate_flags_paths_on_the_machine_and_graphics_cards_to_the_reviewer(new_addon, capsys):
+    m = new_addon / "vigiora-addon.yaml"
+    m.write_text(m.read_text().replace("privileged: false", "privileged: true").replace("  # gpu:", "  gpu: {required: true}\n  # gpu:", 1))
+    c = new_addon / "compose.yaml"
+    c.write_text(c.read_text().replace("restart: unless-stopped", "restart: unless-stopped\n    gpus: all").replace("      - ./data:/data", "      - ./data:/data\n      - /srv/plates:/plates"))
+    assert main(["validate", str(new_addon), "--json"]) == 0
+    flags = json.loads(capsys.readouterr().out)["reviewer_flags"]
+    assert "compose: mounts /srv/plates" in flags and "compose: asks for a graphics card" in flags
+
+
 def test_validate_warns_about_a_reserved_id_and_a_missing_dockerfile(new_addon, capsys):
     m = new_addon / "vigiora-addon.yaml"
     m.write_text(m.read_text().replace("id: plate-counter", "id: hal-counter"))
@@ -121,7 +131,7 @@ def test_run_fake_prints_an_environment_that_works(tmp_path):
 def test_version_flag(capsys):
     with pytest.raises(SystemExit) as e:
         main(["--version"])
-    assert e.value.code == 0 and "vigiora-addon-kit 0.1.0" in capsys.readouterr().out
+    assert e.value.code == 0 and "vigiora-addon-kit 0.2.0" in capsys.readouterr().out
 
 
 @pytest.mark.skipif(not TEMPLATE_REPO.is_dir(), reason="the template repository is not next to this one")

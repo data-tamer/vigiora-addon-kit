@@ -13,19 +13,19 @@ The text you are reading is the long description the Vigiora Community shows on 
 | Path | What it is |
 |---|---|
 | `vigiora-addon.yaml` | The manifest: name, version, hardware, permissions, how it runs. Commented. |
-| `compose.yaml` | How Vigiora runs it. Checked against the manifest. |
+| `compose.yaml` | How Vigiora runs it. Checked against the manifest and the compose rules. |
 | `Dockerfile` | Built on the server from this repository (`run.source: build`). |
 | `src/hello_addon/__main__.py` | The add-on. |
 | `tests/` | Tests that run the add-on against the kit's fake Vigiora server. |
 | `docs/how-to.md` | Set-up and use guide (required). |
 | `images/icon.png` | 256 x 256 icon (required). Drawn by `tools/make_images.py`. |
 | `images/screenshot-1.png` | A placeholder screenshot. Replace it. |
-| `compose.local.yaml` | For trying it with Docker on your own machine. The cloud does not read it. |
+| `compose.local.yaml` | For trying it with Docker on your own machine: it adds by hand what the server adds. The server and the cloud do not read it. |
 | `LICENSE` | Apache-2.0. Pick your own licence and change `licence:` in the manifest to match. |
 
 ## Make it yours
 
-1. Pick an id. Run `vigiora-addon new my-addon` to get a copy with the names changed, or change them by hand: `id` and `name` in the manifest, `ADDON_ID` in `__main__.py`, `VIGIORA_ADDON_SERVICE_NAME` in `compose.yaml`, the package folder under `src/`.
+1. Pick an id. Run `vigiora-addon new my-addon` to get a copy with the names changed, or change them by hand: `id` and `name` in the manifest, `ADDON_ID` in `__main__.py` (the name the add-on uses when the server has not set one, for example in a local run), the service name in `compose.yaml` and `compose.local.yaml`, the package folder under `src/`.
 2. Write your logic in `Hello.handle` and `Hello.say_hello`.
 3. Ask only for the permissions you use (`permissions.scopes`).
 4. Replace the icon, the screenshot, this README and the how-to.
@@ -59,23 +59,38 @@ Terminal 1 prints each result the add-on posts.
 To try it in Docker against a real Vigiora server:
 
 ```sh
-mkdir -p secrets && printf '<enrolment key>' > secrets/enroll_key
-# edit VIGIORA_URL in compose.local.yaml, and set KIT_SOURCE in the Dockerfile
+mkdir -p secrets data && chmod 777 data && printf '<enrolment key>' > secrets/enroll_key
+# edit VIGIORA_ADDON_URL in compose.local.yaml, and set KIT_SOURCE in the Dockerfile if you use your own copy of the kit
 docker compose -f compose.yaml -f compose.local.yaml up --build
 ```
 
-Then assign cameras to `hello-addon` on the server's HAL page. To build before the kit has a public address, pass a place to get it from: `docker compose build --build-arg KIT_SOURCE=<url of a kit tarball or wheel>` (or `docker build --build-arg KIT_SOURCE=...`).
+Then assign cameras to it on the server (it shows as `addon-hello-addon`). To build before the kit has a public address, pass a place to get it from: `docker compose build --build-arg KIT_SOURCE=<url of a kit tarball or wheel>` (or `docker build --build-arg KIT_SOURCE=...`).
 
 ## How the server starts it
 
-Two things reach the add-on from outside, and the author cannot know either:
+You do not write the server's address, the enrolment key or the service name in `compose.yaml`: you could not know them, and a `$` variable is refused. The server adds them when it installs the add-on.
 
-- the server's address, in `VIGIORA_URL`;
-- the enrolment key, as a file at `/run/secrets/enroll_key` (the add-on reads `HAL_ENROLL_KEY_FILE`).
+1. It checks `compose.yaml` against the compose rules (the same ones as `vigiora-addon validate .`), with one more check that only a server can make: your mounts may not touch the server's own folders.
+2. It builds the image from this commit (`run.source: build`) or pulls the pinned images (`run.source: image`).
+3. It runs `docker compose` on **its own copy** of your file, never on yours, together with a generated override file and an empty environment file (a `.env` in the repository is ignored).
 
-These are the same two things Vigiora Server 1.7.0 gives its own runners today. For those runners the server writes a compose file with the address spliced in as plain text, writes the key to `secrets/enroll_key` next to it (mode 600), and runs `docker compose up`. No `$` variable is involved, so the cloud's "no `$` in the compose file" rule does not get in the way.
+The override sets, on every service of your file:
 
-Today the server does not yet install a compose file taken from an add-on repository. That is planned. `compose.yaml` already declares the key file mount (`./secrets/enroll_key`, a relative path, which the rules allow) and the environment names, and leaves out only `VIGIORA_URL`. How the server will add `VIGIORA_URL` to a compose file it did not write is not decided yet. Do not put a `$` variable in `compose.yaml` to get around it: the cloud refuses the submission.
+| What | Value |
+|---|---|
+| Server address | `VIGIORA_ADDON_URL` and `VIGIORA_URL`: an address the container can reach on its network |
+| Enrolment key | the key file mounted read-only at `/run/secrets/enroll_key` (replacing any mount of yours at that path), and `VIGIORA_ADDON_ENROLL_KEY_FILE` and `HAL_ENROLL_KEY_FILE` set to that path |
+| Service name | `VIGIORA_ADDON_SERVICE_NAME` and `HAL_SERVICE_NAME`: `addon-` and the add-on's id, so `addon-hello-addon` here |
+| Who it is | `VIGIORA_ADDON_ID` and `VIGIORA_ADDON_VERSION` |
+| Container | a name in the add-on's namespace (`vigiora-addon-<id>-<service>`), `no-new-privileges`, and labels `ai.vigiora.addon`, `ai.vigiora.addon.version`, `ai.vigiora.addon.service` |
+| Image | for a service with `build:`, the name of the image the server built (`vigiora-addon-<id>-<service>`, tagged with the first 12 characters of the commit). That is why a service with `build:` may not set `image:`. |
+| Network | from `run.network`: `none` gives no network, `host` the host network, `outbound` the add-on's own bridge network (when the add-on runs on the same machine as the server, `host.docker.internal` reaches the server's machine) |
+
+These are set after your file, so they win over a variable of the same name in `environment:`. The kit reads these names, so `Client.from_env` needs nothing else.
+
+Your add-on's state goes in `./data`, which `compose.yaml` mounts at `/data`. The server creates the folder (empty on install, kept on update, open to every user so a container that does not run as root can write to it). A `data` folder shipped in the repository is dropped. This is the only folder of the repository that may be mounted writable; every other `./` path must end in `:ro`. For more room or for files other containers share, use a named volume declared under the top-level `volumes:`.
+
+`compose.local.yaml` adds the same things by hand for a run on your own machine.
 
 ## Before you submit
 
@@ -85,7 +100,7 @@ The cloud runs the same checks as `vigiora-addon validate .`. These are the rule
 - [ ] **The id is yours to use.** It is 3 to 40 characters and never changes. These are reserved for Vigiora and refused: `objects`, `plates`, `faces`, `vision`, `core-ai`, `guardian`, `vigiora`, and anything starting with `vigiora-`, `hal-` or `official-`. An id belongs to the account that registers it first.
 - [ ] **The version is higher** than your last approved version (semantic version, for example `0.1.0` then `0.1.1`). A rejected version number may be submitted again.
 - [ ] **Images are pinned or built.** With `run.source: image`, every image in the compose file is listed in `run.images` and pinned by digest (`@sha256:` and 64 hex characters). With `run.source: build`, the compose file has a `build:` section, any other image is pinned, and the Dockerfile's `FROM` should be pinned by digest too.
-- [ ] **The compose file is plain.** No `$` anywhere (write `$$` for a real dollar sign), no Docker socket, no `pid`, `ipc` or `userns_mode: host`, no mount of `/`, `/var/run`, `/run`, `/var/lib/docker`, `/proc`, `/sys`, `/etc` or `/dev`. `network_mode: host` only with `run.network: host`. `privileged`, `cap_add`, `devices`, `security_opt` and `volumes_from` only with `run.privileged: true`, and the reviewer looks at those closely.
+- [ ] **The compose file is plain.** The rules are an allow-list, so a key that is not allowed is refused. No `$` anywhere (write `$$` for a real dollar sign), no `env_file`, no Docker socket, no `pid`, `ipc` or `userns_mode`. No mount of `/`, `/var/run`, `/run`, `/var/lib/docker`, `/proc`, `/sys`, `/etc`, `/dev`, `/home`, `/root` or `/Users`. A folder of the repository is mounted read-only, except `./data`. A named volume is declared under `volumes:`. A service with `build:` has no `image:`. `network_mode: host` only with `run.network: host`. `privileged`, `cap_add`, `devices`, `security_opt`, `volumes_from` and absolute host paths only with `run.privileged: true`, and the reviewer looks at those closely.
 - [ ] **Permissions are the least you need.** The administrator sees them before turning the add-on on.
 - [ ] **How the commit is resolved.** You give the cloud a repository address (a public github.com or gitlab.com address over HTTPS) and, if you like, a branch or tag. The cloud resolves it to a commit itself, at preview and again at submit, and reviews that snapshot. A full 40-character commit hash is accepted only when it is on the default branch. Push your final changes first, then submit.
 - [ ] README and how-to are written for the people who will install it. Images in them come only from your `images/` folder.

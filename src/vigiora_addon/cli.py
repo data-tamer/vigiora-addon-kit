@@ -33,6 +33,9 @@ def _flags(manifest: dict, compose_text: str | None) -> list[str]:
             if facts.privileged and not run["privileged"]:
                 flags.append("the compose file sets privileged")
             flags += [f"compose: {x}" for x in facts.extras]
+            flags += [f"compose: mounts {x.split(': ', 1)[1]}" for x in facts.absolute_mounts]
+            if facts.gpu:
+                flags.append("compose: asks for a graphics card")
     return flags
 
 
