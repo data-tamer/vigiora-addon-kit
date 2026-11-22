@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 
 from . import limits as L
-from .compose import check_compose
+from .compose import check_compose, dockerfile_paths
 from .imageinfo import image_info
 from .manifest import COMPOSE_PATH_RE, parse_and_validate_manifest
 from .markdown import markdown_images
@@ -165,7 +165,12 @@ def validate_addon(raw_files: RepoFiles) -> ValidationResult:
             if t is None:
                 add(cpath, f"{cpath} is not valid UTF-8 text.")
             else:
-                problems.extend(check_compose(t, manifest, cpath)[0])
+                # The Dockerfiles a build service uses are read from the same file set (load_dir keeps them under their repository paths).
+                def source(p: str) -> str | None:
+                    b = files.get(p)
+                    return None if b is None else b.decode("utf-8-sig", errors="replace")
+
+                problems.extend(check_compose(t, manifest, cpath, (), source)[0])
 
     # Rule 7: images referenced from Markdown
     for file, t in markdown.items():
@@ -197,4 +202,16 @@ def load_dir(root: str | Path) -> RepoFiles:
             continue
         if is_spec_path(rel, cpath):
             files[rel] = p.read_bytes()
+    # A build add-on is checked on its Dockerfiles too: the ones the compose file names (inside the repository, at most 8).
+    cfile = files.get(cpath)
+    if manifest.is_file() and cfile is not None:
+        try:
+            _, m = parse_and_validate_manifest(manifest.read_bytes().decode("utf-8-sig"))
+            if m is not None and m["run"].get("source") == "build":
+                for rel in dockerfile_paths(cfile.decode("utf-8-sig", errors="replace"), cpath)[: L.DOCKERFILE_MAX_COUNT]:
+                    f = root / rel
+                    if f.is_file() and not f.is_symlink() and not rel.startswith(".git/") and "/.git/" not in rel:
+                        files[rel] = f.read_bytes()
+        except UnicodeDecodeError:
+            pass
     return files

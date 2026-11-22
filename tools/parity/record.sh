@@ -31,7 +31,12 @@ vi.mock('$PKG/src/compose', async (orig: any) => {
   const m: any = await orig();
   return { ...m,
     composeFacts: (t: string) => { const r = m.composeFacts(t); rec('facts', t, r); return r; },
-    checkCompose: (t: string, mf: unknown, p: string, prot?: string[]) => { const r = m.checkCompose(t, mf, p, prot); rec('compose', [t, mf, p, prot ?? []], flat(r.problems)); return r; },
+    checkCompose: (t: string, mf: unknown, p: string, prot?: string[], files?: (path: string) => string | undefined) => {
+      const r = m.checkCompose(t, mf, p, prot, files);
+      // The Dockerfiles the check could read: for each path the compose file builds from, the text the source gave (or null).
+      const df: Record<string, string | null> = {};
+      if (files) for (const x of m.dockerfilePaths(t, p)) df[x] = files(x) ?? null;
+      rec('compose', [t, mf, p, prot ?? [], df], flat(r.problems)); return r; },
     sensitiveSource: (s: string, prot?: string[]) => { const r = m.sensitiveSource(s, prot); rec('sensitive', prot && prot.length ? [s, prot] : s, r); return r; } };
 });
 vi.mock('$PKG/src/semver', async (orig: any) => {

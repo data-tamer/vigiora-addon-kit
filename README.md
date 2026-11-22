@@ -139,7 +139,7 @@ vigiora-addon run-fake [--cameras N] [--port P] [--key K] [--service NAME] [--da
 vigiora-addon new <dir> [--id ID] [--name NAME]
 ```
 
-`validate` prints every problem with the field and a plain sentence, then warnings (a reserved id, a missing Dockerfile) and what will be flagged to the reviewer (privileged mode, host networking, extra permissions, paths on the machine and graphics card access in the compose file). It cannot check that the id is yours or that the version is higher than your last approved one: only the cloud knows.
+`validate` prints every problem with the field and a plain sentence, then warnings (a reserved id) and what will be flagged to the reviewer (privileged mode, host networking, extra permissions, paths on the machine and graphics card access in the compose file). It cannot check that the id is yours or that the version is higher than your last approved one: only the cloud knows.
 
 The checks are a port of the cloud's validator. `MIRRORS.md` says which commit, how agreement is tested, and where the two differ.
 

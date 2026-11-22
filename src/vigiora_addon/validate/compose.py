@@ -10,11 +10,12 @@ import json
 import math
 import re
 from dataclasses import dataclass, field
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 import yaml
 
 from .manifest import PINNED_IMAGE_RE, is_rec
+from .dockerfile import check_dockerfile
 from .problems import Problem
 from .yamlload import load_yaml, yaml_error_line
 
@@ -23,8 +24,16 @@ _TRUTHY = {"true", "yes", "on", "y", "1"}
 SENSITIVE_HOST_PATHS = ("/var/run", "/run", "/var/lib/docker", "/proc", "/sys", "/etc", "/dev")
 #: Home folders no add-on may mount; checked here too, not only on a server.
 PROTECTED_HOME_PATHS = ("/home", "/root", "/Users")
-#: The folder (relative to the compose file) where an add-on may keep writable files on a bind mount.
-DATA_DIR = "data"
+#: The only label namespace an author may use.
+LABEL_PREFIX = "vigiora.addon."
+#: The largest nofile ulimit an add-on may ask for.
+MAX_NOFILE = 65536
+#: A compose service, volume or network name: once the server joins it to the add-on's id with "__", no two add-ons' names meet.
+NAME_RE = re.compile(r"[a-z][a-z0-9-]{0,30}")
+#: Variables the author may not set (the server's, Docker's, Compose's and BuildKit's own).
+_RESERVED_ENV_PREFIXES = ("DOCKER_", "COMPOSE_", "BUILDKIT_", "VIGIORA_", "HAL_")
+#: Reads a file of the repository by its repository path (slash-separated, from the top), or None when there is none.
+FileSource = Callable[[str], "str | None"]
 EXTRA_KEYS = ("cap_add", "devices", "security_opt", "volumes_from", "device_cgroup_rules")
 
 _SERVICE_KEYS_ALL = frozenset((
@@ -57,7 +66,8 @@ _LOGGING_DRIVERS = frozenset(("json-file", "local"))
 _LIMITS_KEYS = frozenset(("cpus", "memory", "pids"))
 _GPU_DEVICE_KEYS = frozenset(("driver", "count", "device_ids", "capabilities"))
 _PORT_LONG_KEYS = frozenset(("target", "published", "host_ip", "protocol", "mode", "name", "app_protocol"))
-_MOUNT_LONG_KEYS = frozenset(("type", "source", "target", "read_only", "bind", "volume", "tmpfs", "consistency"))
+_MOUNT_LONG_KEYS = frozenset(("type", "source", "target", "read_only", "bind", "volume", "tmpfs"))
+_SHORT_MODES = frozenset(("ro", "rw", "z", "Z", "nocopy"))
 _WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
 _PATH_START = re.compile(r"^[./~\\]")
 _HAS_SLASH = re.compile(r"[/\\]")
@@ -363,53 +373,171 @@ class _Mount:
     type: str
     source: str
     target: str
-    read_only: bool
 
 
-def _parse_short_mount(raw: str) -> _Mount | None:
-    """Reads "source:target[:options]" or "target". A Windows drive ("C:\\x" or "C:/x") is kept whole as the source."""
+def _parse_short_mount(raw: str) -> tuple[_Mount | None, str]:
+    """Reads "source:target[:mode]" or "target". A Windows drive ("C:\\x" or "C:/x") is kept whole as the source.
+
+    The mode is a comma list of ro, rw, z, Z, nocopy, each at most once, never ro with rw; anything else is
+    reported (Compose reads some other words as writable). Returns the mount, or a text for "could not be read".
+    """
     s = raw.strip()
     if _WINDOWS_DRIVE.match(s):
         i = s.find(":", 2)
         if i < 0:
-            return _Mount("bind", s, "", False)
+            return _Mount("bind", s, ""), ""
         src, rest = s[:i], s[i + 1:]
     else:
         i = s.find(":")
         if i < 0:
-            return _Mount("volume", "", s, False)  # anonymous volume
+            return _Mount("volume", "", s), ""  # anonymous volume
         src, rest = s[:i], s[i + 1:]
     parts = rest.split(":")
     if len(parts) > 2 or parts[0] == "":
-        return None
-    ms = _Mount("", src, parts[0], False)
+        return None, "could not be read (source:target[:mode])"
     if len(parts) == 2:
+        seen: set[str] = set()
         for o in parts[1].split(","):
-            t = o.strip()
-            if t in ("ro", "readonly"):
-                ms.read_only = True
-            elif t not in ("rw", "z", "Z", "nocopy", "consistent", "cached", "delegated", ""):
-                return None
-    ms.type = "bind" if _is_path_source(src) else "volume"
-    return ms
+            if o not in _SHORT_MODES:
+                return None, f'has the mode "{parts[1]}"; the mode is a comma list of ro, rw, z, Z and nocopy'
+            if o in seen:
+                return None, f'names "{o}" twice in its mode'
+            seen.add(o)
+        if "ro" in seen and "rw" in seen:
+            return None, "is both ro and rw"
+    return _Mount("bind" if _is_path_source(src) else "volume", src, parts[0]), ""
+
+
+def _is_whole(v: Any, lo: float, hi: float = math.inf) -> bool:
+    return _is_num(v) and math.isfinite(v) and float(v).is_integer() and lo <= v <= hi
+
+
+@dataclass
+class _Build:
+    """What the rules learn of a build: the context, the Dockerfile (relative to the context) and the build args it sets."""
+
+    context: str = ""
+    dockerfile: str = "Dockerfile"
+    args: set = field(default_factory=set)
+    ok: bool = True
+
+
+def _read_build(compose_path: str, name: str, b: Any) -> tuple[_Build, list[str]]:
+    """Reads the `build:` of a service. Pure: problems are returned; `ok` is False when the context or Dockerfile cannot be used."""
+    spec = _Build()
+    problems: list[str] = []
+
+    def bad(msg: str) -> None:
+        spec.ok = False
+        problems.append(msg)
+
+    ctx = "."
+    if isinstance(b, str):
+        ctx = b
+    elif is_rec(b):
+        for k in _keys(b):
+            if k not in _BUILD_KEYS:
+                bad(f'The build of service "{name}" uses "{k}". A build may only set context, dockerfile, args and target.')
+        if "context" in b:
+            if not isinstance(b["context"], str):
+                bad(f'The build context of service "{name}" must be text.')
+            ctx = b["context"] if isinstance(b["context"], str) else ""
+        if "dockerfile" in b:
+            df = b["dockerfile"]
+            t = df.strip() if isinstance(df, str) else ""
+            if (not isinstance(df, str) or t == "" or t.startswith("/") or t.startswith("~") or _windows_path(t)
+                    or _outside_repo(compose_path, t if ctx == "" else f"{ctx}/{t}")):
+                bad(f'The Dockerfile of service "{name}" must be a file inside the repository.')
+            spec.dockerfile = t
+
+        def arg(k: str, has_value: bool) -> None:
+            spec.args.add(k)
+            if not has_value:
+                problems.append(f"Service \"{name}\": the build argument {k} has no value, so Compose would copy the machine's own {k} into the build. Write a value.")
+            if k.upper().startswith("BUILDKIT_"):
+                problems.append(f'Service "{name}" may not set the build argument {k}: it changes how BuildKit builds.')
+
+        args = b.get("args")
+        if args is not None:
+            if is_rec(args):
+                for k in _keys(args):
+                    arg(k, args[k] is not None)
+            elif isinstance(args, list):
+                for e in args:
+                    t = e if isinstance(e, str) else ""
+                    i = t.find("=")
+                    arg(t if i < 0 else t[:i], i >= 0)
+            else:
+                problems.append(f'The build args of service "{name}" must be a mapping or a list.')
+    else:
+        bad(f'The build of service "{name}" must be a path or a mapping.')
+        return spec, problems
+    t = ctx.strip()
+    spec.context = t
+    if t == "":
+        bad(f'The build context of service "{name}" is empty; use ".".')
+    elif "://" in t or t.startswith("git@") or t.startswith("github.com/"):
+        bad(f'The build context of service "{name}" is a remote address; it must be a folder inside the repository.')
+    elif t.startswith("/") or t.startswith("~") or _windows_path(t):
+        bad(f'The build context of service "{name}" is a path on the machine; it must be a folder inside the repository.')
+    elif _outside_repo(compose_path, t):
+        bad(f'The build context of service "{name}" is outside the repository; it must be a folder inside it.')
+    return spec, problems
+
+
+def _dockerfile_path_of(compose_path: str, spec: _Build) -> str:
+    slash = compose_path.rfind("/")
+    d = "." if slash < 0 else compose_path[:slash]
+    return _normalize_path(f"{d}/{spec.context}/{spec.dockerfile}") or "."
+
+
+def dockerfile_paths(text: str, compose_path: str) -> list[str]:
+    """The repository paths of the Dockerfiles the compose file builds (one per build service whose context and
+    Dockerfile are inside the repository, without repeats, sorted). Whoever collects the files reads exactly these."""
+    try:
+        data, problem = _parse(text)
+    except Exception:  # noqa: BLE001
+        return []
+    if problem or not is_rec(data) or not is_rec(data.get("services")):
+        return []
+    out: set[str] = set()
+    for name in _keys(data["services"]):
+        svc = data["services"][name]
+        if not is_rec(svc) or svc.get("build") is None or svc.get("build") is False:
+            continue
+        spec, _ = _read_build(compose_path, name, svc["build"])
+        if spec.ok:
+            out.add(_dockerfile_path_of(compose_path, spec))
+    return sorted(out)
+
+
+def _env_key_problem(k: str, gpu: bool) -> str:
+    """Why an environment variable name may not be set, or ''."""
+    up = k.strip().upper()
+    for p in _RESERVED_ENV_PREFIXES:
+        if up.startswith(p):
+            return f"{k}: names starting with {p} are set by the server or read by Docker"
+    if up == "RTSP_HOST":
+        return f"{k}: it is set by the server"
+    if up.startswith("NVIDIA_") and not gpu:
+        return f"{k}: NVIDIA_ variables give access to graphics cards; declare hardware.gpu in the manifest"
+    return ""
 
 
 class _Rules:
-    def __init__(self, manifest: dict, compose_path: str, protected: Iterable[str], services: dict) -> None:
+    def __init__(self, manifest: dict, compose_path: str, protected: Iterable[str], services: dict, files: FileSource | None) -> None:
         self.m = manifest
         self.run = manifest["run"]
         self.cp = compose_path
         self.protected = tuple(protected)
         self.services = services
+        self.files = files
         self.volumes: set[str] = set()
         self.networks: set[str] = set()
         self.problems: list[Problem] = []
 
     def add(self, path: str, message: str) -> None:
         self.problems.append(Problem(path, message))
-
-    def outside(self, rel: str) -> bool:
-        return _outside_repo(self.cp, rel)
 
     def top_level(self, root: dict) -> None:
         for k in _keys(root):
@@ -426,6 +554,8 @@ class _Rules:
             for name in _keys(vols):
                 self.volumes.add(name)
                 where = f'{self.cp} (volume "{name}")'
+                if not NAME_RE.fullmatch(name):
+                    self.add(where, f"The volume name \"{name}\" is not allowed: use lower-case letters, digits and '-', starting with a letter (at most 31).")
                 d = vols[name]
                 if d is None:
                     continue
@@ -442,6 +572,8 @@ class _Rules:
             for name in _keys(nets):
                 self.networks.add(name)
                 where = f'{self.cp} (network "{name}")'
+                if not NAME_RE.fullmatch(name):
+                    self.add(where, f"The network name \"{name}\" is not allowed: use lower-case letters, digits and '-', starting with a letter (at most 31).")
                 d = nets[name]
                 if d is None:
                     continue
@@ -464,6 +596,8 @@ class _Rules:
         svc = raw
         m, run = self.m, self.run
         gpu = (m.get("hardware") or {}).get("gpu") is not None
+        if not NAME_RE.fullmatch(name):
+            self.add(where, f"The service name \"{name}\" is not allowed: use lower-case letters, digits and '-', starting with a letter (at most 31).")
         for k in _keys(svc):
             if k in _SERVICE_KEYS_ALL:
                 continue
@@ -492,11 +626,15 @@ class _Rules:
         # image and build
         image = svc.get("image")
         image_is_str = isinstance(image, str)
-        has_build = "build" in svc and svc["build"] is not None and svc["build"] is not False
+        has_build = svc.get("build") is not None and svc.get("build") is not False
         if "image" in svc and image is not None and not image_is_str:
             self.add(where, f'The image of service "{name}" must be text.')
         if has_build:
-            self.build(name, where, svc["build"])
+            spec, probs = _read_build(self.cp, name, svc["build"])
+            for msg in probs:
+                self.add(where, msg)
+            if spec.ok:
+                self.dockerfile(name, where, spec)
             if "image" in svc:
                 self.add(where, f'Service "{name}" has both "build:" and "image:". Remove "image:": the server names the image it builds.')
         if run.get("source") == "image":
@@ -518,6 +656,14 @@ class _Rules:
             elif not PINNED_IMAGE_RE.fullmatch(image):
                 self.add(where, f'The image "{image}" of service "{name}" is not pinned by digest. With run.source "build", an image without "build:" must be pinned (@sha256:...).')
 
+        if "labels" in svc:
+            self.labels(name, where, svc["labels"])
+        if "environment" in svc:
+            self.environment(name, where, svc["environment"], gpu)
+        if "pids_limit" in svc and not _is_whole(svc["pids_limit"], 1):
+            self.add(where, f'The pids_limit of service "{name}" must be a whole number of at least 1 (no -1: unlimited is not allowed).')
+        if "ulimits" in svc:
+            self.ulimits(name, where, svc["ulimits"])
         if is_rec(svc.get("healthcheck")):
             for k in _keys(svc["healthcheck"]):
                 if k not in _HEALTHCHECK_KEYS:
@@ -566,38 +712,78 @@ class _Rules:
                     self.mount(name, where, e)
         return has_build
 
-    def build(self, name: str, where: str, b: Any) -> None:
-        ctx = "."
-        if isinstance(b, str):
-            ctx = b
-        elif is_rec(b):
-            for k in _keys(b):
-                if k not in _BUILD_KEYS:
-                    self.add(where, f'The build of service "{name}" uses "{k}". A build may only set context, dockerfile, args and target.')
-            if "context" in b:
-                if not isinstance(b["context"], str):
-                    self.add(where, f'The build context of service "{name}" must be text.')
-                ctx = b["context"] if isinstance(b["context"], str) else ""
-            if "dockerfile" in b:
-                df = b["dockerfile"]
-                t = df.strip() if isinstance(df, str) else ""
-                if (not isinstance(df, str) or t == "" or t.startswith("/") or t.startswith("~") or _windows_path(t)
-                        or self.outside(t if ctx == "" else f"{ctx}/{t}")):
-                    self.add(where, f'The Dockerfile of service "{name}" must be a file inside the repository.')
-            if b.get("args") is not None and not isinstance(b["args"], (list, dict)):
-                self.add(where, f'The build args of service "{name}" must be a mapping or a list.')
-        else:
-            self.add(where, f'The build of service "{name}" must be a path or a mapping.')
+    def dockerfile(self, name: str, where: str, spec: _Build) -> None:
+        """Checks the Dockerfile a build service uses, and that the compose file sets no build argument a FROM line reads."""
+        p = _dockerfile_path_of(self.cp, spec)
+        text = self.files(p) if self.files else None
+        if text is None:
+            self.add(p, f'The Dockerfile {p} that service "{name}" builds is not in the repository.')
             return
-        t = ctx.strip()
-        if t == "":
-            self.add(where, f'The build context of service "{name}" is empty; use ".".')
-        elif "://" in t or t.startswith("git@") or t.startswith("github.com/"):
-            self.add(where, f'The build context of service "{name}" is a remote address; it must be a folder inside the repository.')
-        elif t.startswith("/") or t.startswith("~") or _windows_path(t):
-            self.add(where, f'The build context of service "{name}" is a path on the machine; it must be a folder inside the repository.')
-        elif self.outside(t):
-            self.add(where, f'The build context of service "{name}" is outside the repository; it must be a folder inside it.')
+        c = check_dockerfile(text)
+        for msg in c.problems:
+            self.add(p, msg)
+        for a in c.from_args:
+            if a in spec.args:
+                self.add(where, f'Service "{name}" sets the build argument {a}, which {p} reads in a FROM line: the base image would not be the pinned one. Remove it from build.args.')
+
+    def labels(self, name: str, where: str, v: Any) -> None:
+        def check(k: str) -> None:
+            if not k.startswith(LABEL_PREFIX) or len(k) == len(LABEL_PREFIX):
+                self.add(where, f'Service "{name}" sets the label "{k}"; an add-on\'s labels must start with "{LABEL_PREFIX}".')
+
+        if is_rec(v):
+            for k in _keys(v):
+                check(k)
+        elif isinstance(v, list):
+            for e in v:
+                if not isinstance(e, str):
+                    self.add(where, f'The labels of service "{name}" must be text.')
+                else:
+                    check(e.split("=")[0])
+        elif v is not None:
+            self.add(where, f'The labels of service "{name}" must be a mapping or a list.')
+
+    def environment(self, name: str, where: str, v: Any, gpu: bool) -> None:
+        def one(k: str, has_value: bool) -> None:
+            if not has_value:
+                self.add(where, f"Service \"{name}\": the variable {k} has no value, so Compose would copy the machine's own {k} into the container. Write a value.")
+            why = _env_key_problem(k, gpu)
+            if why:
+                self.add(where, f'Service "{name}" may not set the variable {why}.')
+
+        if is_rec(v):
+            for k in _keys(v):
+                one(k, v[k] is not None)
+        elif isinstance(v, list):
+            for e in v:
+                if not isinstance(e, str):
+                    self.add(where, f'The environment of service "{name}" must be text entries NAME=value.')
+                    continue
+                i = e.find("=")
+                one(e if i < 0 else e[:i], i >= 0)
+        elif v is not None:
+            self.add(where, f'The environment of service "{name}" must be a mapping or a list.')
+
+    def ulimits(self, name: str, where: str, v: Any) -> None:
+        if not is_rec(v):
+            self.add(where, f'The ulimits of service "{name}" must be a mapping.')
+            return
+
+        def ok_n(x: Any) -> bool:
+            return _is_whole(x, 1, MAX_NOFILE)
+
+        for k in _keys(v):
+            if k != "nofile":
+                self.add(where, f'Service "{name}" sets the ulimit "{k}"; only nofile is allowed.')
+                continue
+            x = v[k]
+            if is_rec(x):
+                for kk in _keys(x):
+                    if kk not in ("soft", "hard") or not ok_n(x[kk]):
+                        self.add(where, f'The nofile ulimit of service "{name}" must be soft and hard numbers from 1 to {MAX_NOFILE}.')
+                        break
+            elif not ok_n(x):
+                self.add(where, f'The nofile ulimit of service "{name}" must be a number from 1 to {MAX_NOFILE}.')
 
     def deploy(self, name: str, where: str, v: Any, gpu: bool) -> None:
         if not is_rec(v):
@@ -620,6 +806,8 @@ class _Rules:
                 for lk in _keys(lim):
                     if lk not in _LIMITS_KEYS:
                         self.add(where, f'The deploy.resources.limits of service "{name}" uses "{lk}"; only cpus, memory and pids are allowed.')
+                if is_rec(lim) and "pids" in lim and not _is_whole(lim["pids"], 1):
+                    self.add(where, f'The deploy.resources.limits.pids of service "{name}" must be a whole number of at least 1.')
             elif k == "reservations":
                 rv = res[k]
                 if not is_rec(rv):
@@ -656,19 +844,15 @@ class _Rules:
         net = self.run.get("network")
         if "network_mode" in svc:
             nm = svc["network_mode"]
-            mode = nm.strip().lower() if isinstance(nm, str) else ""
             if not isinstance(nm, str):
                 self.add(where, f'The network_mode of service "{name}" must be text.')
-            elif mode in ("none", "bridge"):
+            elif nm == "none":
                 pass
-            elif mode == "host":
+            elif nm == "host":
                 if net != "host":
                     self.add(where, f'Service "{name}" uses "network_mode: host" but the manifest says run.network is "{net}".')
-            elif mode.startswith("service:"):
-                if nm[len("service:"):].strip() not in self.services:
-                    self.add(where, f'Service "{name}" joins the network of a service that is not in this file.')
             else:
-                self.add(where, f'Service "{name}" uses "network_mode: {nm}", which would join another container\'s or another project\'s network.')
+                self.add(where, f'Service "{name}" uses "network_mode: {nm}"; only none, or host with run.network host, is allowed (the server sets the network from run.network).')
         v = svc.get("networks")
         if v is None:
             return
@@ -720,10 +904,14 @@ class _Rules:
                 self.add(where, f'Service "{name}" publishes port {_num(hp)}, which is not listed in run.ports of the manifest.')
 
     def mount(self, name: str, where: str, e: Any) -> None:
+        """Checks one volumes: entry. Without run.privileged only declared named volumes and tmpfs may be mounted: no
+        bind mount of any kind. With run.privileged an absolute host path may be bound, never a sensitive or protected
+        one; a path of the repository is never bound (code belongs in the image)."""
+        priv = bool(self.run.get("privileged"))
         if isinstance(e, str):
-            ms = _parse_short_mount(e)
+            ms, msg = _parse_short_mount(e)
             if ms is None:
-                self.add(where, f'Service "{name}": the volume "{e}" could not be read (source:target[:ro]).')
+                self.add(where, f'Service "{name}": the volume "{e}" {msg}.')
                 return
         elif is_rec(e):
             for k in _keys(e):
@@ -733,18 +921,31 @@ class _Rules:
                 e["type"] if isinstance(e.get("type"), str) else "",
                 e["source"] if isinstance(e.get("source"), str) else "",
                 e["target"] if isinstance(e.get("target"), str) else "",
-                _truthy(e.get("read_only")),
             )
-            if is_rec(e.get("bind")):
-                for k in _keys(e["bind"]):
-                    if k != "create_host_path":
-                        self.add(where, f'A bind mount of service "{name}" sets "{k}", which add-ons may not use.')
-            elif e.get("bind") is not None:
-                self.add(where, f'A bind mount of service "{name}" has bind options that could not be read.')
-            if is_rec(e.get("volume")):
-                for k in _keys(e["volume"]):
-                    if k != "nocopy":
-                        self.add(where, f'A volume mount of service "{name}" sets "{k}", which add-ons may not use.')
+            if "read_only" in e and not isinstance(e["read_only"], bool):
+                self.add(where, f'A volume of service "{name}" has read_only {_show(e["read_only"])}; it must be true or false.')
+
+            def sub(key: str, allowed: list[str]) -> None:
+                if key not in e:
+                    return
+                mm = e[key]
+                if not is_rec(mm):
+                    self.add(where, f'The {key} options of a volume of service "{name}" could not be read.')
+                    return
+                for k in _keys(mm):
+                    if k not in allowed:
+                        self.add(where, f'A volume of service "{name}" sets {key}.{k}, which add-ons may not use.')
+
+            sub("volume", ["nocopy"])
+            sub("tmpfs", ["size", "mode"])
+            if "bind" in e:
+                if ms.type != "bind" or not priv:
+                    self.add(where, f'A volume of service "{name}" sets bind options, which need a bind mount and run.privileged: true.')
+                else:
+                    sub("bind", ["create_host_path"])
+            if ms.type == "":
+                self.add(where, f'A volume of service "{name}" in the long form needs a type (volume or tmpfs).')
+                return
         else:
             self.add(where, f'Service "{name}": a volume entry could not be read.')
             return
@@ -753,43 +954,42 @@ class _Rules:
             self.add(where, f'Service "{name}" mounts the Docker socket, which is not allowed.')
             return
         if ms.type == "tmpfs":
-            return
-        if ms.type == "volume":
+            if src != "":
+                self.add(where, f'Service "{name}": a tmpfs mount has no source.')
+        elif ms.type == "volume":
             if src == "":
-                return  # anonymous volume
-            if _is_path_source(src):
+                self.add(where, f'Service "{name}" mounts an anonymous volume at {ms.target}; declare a named volume under the top-level volumes: and mount that.')
+            elif _is_path_source(src):
                 self.add(where, f'Service "{name}" mounts "{src}" as a volume; a volume source must be a volume name.')
             elif src not in self.volumes:
                 self.add(where, f'Service "{name}" mounts the volume "{src}", which is not declared under the top-level volumes:. Declare it there (the server creates it for this add-on alone).')
-            return
-        if ms.type == "bind":
-            self.bind_source(name, where, src, ms.read_only)
-            return
-        self.add(where, f'Service "{name}" uses a "{ms.type}" mount; only bind, volume and tmpfs are allowed.')
+        elif ms.type == "bind":
+            if not priv:
+                extra = " (a path of the machine needs run.privileged: true, which the reviewer and the admin are shown)" if src.startswith("/") else ""
+                self.add(where, f'Service "{name}" mounts {src} from the machine. Add-ons do not mount folders of the machine or of the repository{extra}: keep files in a named volume (declared under volumes:), and put code in the image.')
+                return
+            self.bind_source(name, where, src)
+        else:
+            self.add(where, f'Service "{name}" uses a "{ms.type}" mount; only volume and tmpfs (and bind, with run.privileged) are allowed.')
 
-    def bind_source(self, name: str, where: str, src: str, read_only: bool) -> None:
+    def bind_source(self, name: str, where: str, src: str) -> None:
+        """The source of a bind mount of a privileged add-on."""
         if src == "":
             self.add(where, f'Service "{name}" has a bind mount without a source.')
         elif _windows_path(src):
             self.add(where, f'Service "{name}" mounts the Windows path {src}, which is not allowed.')
         elif src.startswith("~"):
             self.add(where, f'Service "{name}" mounts {src}, a home directory, which is not allowed.')
-        elif src.startswith("/"):
+        elif not src.startswith("/"):
+            self.add(where, f'Service "{name}" mounts {src}, a path of the repository. Nothing of the repository is mounted: put it in the image.')
+        else:
             why = sensitive_source(src, self.protected)
             if why:
                 self.add(where, f'Service "{name}" mounts {why} ({src}), which is not allowed.')
-            elif not self.run.get("privileged"):
-                self.add(where, f'Service "{name}" mounts the host path {src}. A path on the machine needs run.privileged: true so the reviewer looks at it; use a named volume or a path in the repository instead.')
-        elif self.outside(src):
-            self.add(where, f'Service "{name}" mounts {src}, which is outside the repository.')
-        else:
-            rel = _normalize_path(src)
-            if not read_only and rel != DATA_DIR and not rel.startswith(f"{DATA_DIR}/"):
-                self.add(where, f'Service "{name}" mounts {src} writable. A folder of the repository is mounted read-only (add :ro); writable files go under ./{DATA_DIR}, or in a named volume.')
 
 
 def check_compose(
-    text: str, manifest: dict, compose_path: str, protected: Iterable[str] = ()
+    text: str, manifest: dict, compose_path: str, protected: Iterable[str] = (), files: FileSource | None = None
 ) -> tuple[list[Problem], ComposeFacts | None]:
     """The compose rules against the manifest the file belongs to.
 
@@ -801,7 +1001,7 @@ def check_compose(
         return [Problem(compose_path, problem)], None
     if not is_rec(data) or not is_rec(data.get("services")) or len(data["services"]) == 0:
         return [Problem(compose_path, 'The compose file must have a "services:" section with at least one service.')], None
-    r = _Rules(manifest, compose_path, protected, data["services"])
+    r = _Rules(manifest, compose_path, protected, data["services"], files)
     r.top_level(data)
     dollars: list[str] = []
     _dollar_paths(data, "", dollars)

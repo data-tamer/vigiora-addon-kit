@@ -28,7 +28,7 @@ def test_new_creates_a_valid_repository_with_the_names_changed(new_addon, capsys
     manifest = (new_addon / "vigiora-addon.yaml").read_text()
     assert "id: plate-counter" in manifest and "name: Plate Counter" in manifest and "hello" not in manifest.split("summary:")[0]
     assert 'ADDON_ID = "plate-counter"' in (new_addon / "src/plate_counter/__main__.py").read_text()
-    assert "hello-addon" not in (new_addon / "compose.yaml").read_text().replace("hello-addon-data", "")
+    assert "hello-addon" not in (new_addon / "compose.yaml").read_text()
     assert (new_addon / "images" / "icon.png").read_bytes()[:4] == b"\x89PNG"
     assert main(["validate", str(new_addon)]) == 0
     assert "OK: plate-counter 0.1.0" in capsys.readouterr().out
@@ -69,19 +69,30 @@ def test_validate_flags_paths_on_the_machine_and_graphics_cards_to_the_reviewer(
     m = new_addon / "vigiora-addon.yaml"
     m.write_text(m.read_text().replace("privileged: false", "privileged: true").replace("  # gpu:", "  gpu: {required: true}\n  # gpu:", 1))
     c = new_addon / "compose.yaml"
-    c.write_text(c.read_text().replace("restart: unless-stopped", "restart: unless-stopped\n    gpus: all").replace("      - ./data:/data", "      - ./data:/data\n      - /srv/plates:/plates"))
+    c.write_text(c.read_text().replace("restart: unless-stopped", "restart: unless-stopped\n    gpus: all").replace("      - addon-state:/data", "      - addon-state:/data\n      - /srv/plates:/plates"))
     assert main(["validate", str(new_addon), "--json"]) == 0
     flags = json.loads(capsys.readouterr().out)["reviewer_flags"]
     assert "compose: mounts /srv/plates" in flags and "compose: asks for a graphics card" in flags
 
 
-def test_validate_warns_about_a_reserved_id_and_a_missing_dockerfile(new_addon, capsys):
+def test_validate_warns_about_a_reserved_id(new_addon, capsys):
     m = new_addon / "vigiora-addon.yaml"
     m.write_text(m.read_text().replace("id: plate-counter", "id: hal-counter"))
-    (new_addon / "Dockerfile").unlink()
     assert main(["validate", str(new_addon)]) == 0  # warnings do not fail the check
-    out = capsys.readouterr().out
-    assert "reserved" in out and "no Dockerfile" in out
+    assert "reserved" in capsys.readouterr().out
+
+
+def test_validate_refuses_a_missing_dockerfile_and_an_unpinned_base_image(new_addon, capsys):
+    df = new_addon / "Dockerfile"
+    text = df.read_text()
+    df.unlink()
+    assert main(["validate", str(new_addon)]) == 1
+    assert 'Dockerfile Dockerfile that service "plate-counter" builds is not in the repository' in capsys.readouterr().out
+    df.write_text(text.replace("FROM python:3.12-slim-bookworm@sha256:", "FROM python:3.12-slim-bookworm\n#@sha256:"))
+    assert main(["validate", str(new_addon)]) == 1
+    assert "is not pinned by digest" in capsys.readouterr().out
+    assert main(["validate", str(new_addon), "--json"]) == 1
+    assert json.loads(capsys.readouterr().out)["problems"][0]["path"] == "Dockerfile"
 
 
 def test_validate_flags_privileged_for_the_reviewer(new_addon, capsys):

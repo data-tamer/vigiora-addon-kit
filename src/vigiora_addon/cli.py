@@ -44,23 +44,7 @@ def _warnings(root: Path, manifest: dict, compose_text: str | None) -> list[str]
     mid = manifest["id"]
     if mid in L.RESERVED_IDS or mid.startswith(L.RESERVED_PREFIXES):
         out.append(f'The id "{mid}" is reserved for Vigiora; only Vigiora staff can register it. Pick another id.')
-    if compose_text is not None and manifest["run"]["source"] == "build":
-        from .validate.yamlload import load_yaml
-        try:
-            services = load_yaml(compose_text).get("services", {})
-        except Exception:  # noqa: BLE001 - already reported by the validator
-            services = {}
-        for name, svc in services.items():
-            b = svc.get("build") if isinstance(svc, dict) else None
-            if b in (None, False):
-                continue
-            ctx = b if isinstance(b, str) else (b.get("context", ".") if isinstance(b, dict) else ".")
-            df = "Dockerfile" if not isinstance(b, dict) else b.get("dockerfile", "Dockerfile")
-            cdir = (root / str(ctx)).resolve()
-            if not cdir.is_dir() or not str(cdir).startswith(str(root.resolve())):
-                out.append(f'Service "{name}": the build context "{ctx}" is not a folder in the repository.')
-            elif not (cdir / str(df)).is_file():
-                out.append(f'Service "{name}": there is no {df} in the build context "{ctx}".')
+    # A missing Dockerfile is a problem, not a warning: the validator reads the Dockerfiles a build service uses.
     return out
 
 

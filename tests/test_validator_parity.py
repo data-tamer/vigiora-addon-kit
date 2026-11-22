@@ -41,7 +41,7 @@ def normall(pairs):
 def test_corpus_is_the_expected_size():
     assert CORPUS["source"]["repository"] == "vigiora-cloud"
     assert len(CORPUS["repos"]) >= 250
-    assert len(CORPUS["units"]["compose"]) >= 150  # at least the shared compose cases
+    assert len(CORPUS["units"]["compose"]) >= 300  # at least the shared compose cases
 
 
 @pytest.mark.parametrize("i", range(len(CORPUS["repos"])))
@@ -72,8 +72,8 @@ def test_compose_facts(case):
 @pytest.mark.parametrize("i", range(len(CORPUS["units"]["compose"])))
 def test_check_compose(i):
     case = CORPUS["units"]["compose"][i]
-    text, manifest, compose_path, protected = case["input"]
-    problems, _ = check_compose(text, manifest, compose_path, protected)
+    text, manifest, compose_path, protected, dockerfiles = case["input"]
+    problems, _ = check_compose(text, manifest, compose_path, protected, dockerfiles.get)
     assert normall([[p.path, p.message] for p in problems]) == normall(case["output"])
 
 
