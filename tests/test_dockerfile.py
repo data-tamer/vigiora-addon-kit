@@ -40,13 +40,92 @@ def test_a_directive_looking_comment_after_the_first_instruction_is_a_comment():
     assert check_dockerfile("FROM scratch\n# syntax=x\nRUN true\n").problems == []
 
 
-def test_checks_bytes_as_utf8_without_dropping_a_byte_order_mark():
-    assert "byte order mark" in check_dockerfile(b"\xef\xbb\xbfFROM scratch\n").problems[0]
-    assert check_dockerfile(b"F\xff\xfe").problems == ["The Dockerfile is not UTF-8 text."]
+def test_refuses_any_byte_that_is_not_printable_ascii_naming_the_line_and_the_byte_and_stops():
+    assert check_dockerfile(b"\xef\xbb\xbfFROM scratch\n").problems[0].startswith("Line 1 has a byte that is not ASCII")
+    assert "(byte 0xEF)" in check_dockerfile(b"\xef\xbb\xbfFROM scratch\n").problems[0]
+    assert "(byte 0xFF)" in check_dockerfile(b"F\xff\xfe").problems[0]
+    p = check_dockerfile("FROM scratch\nRUN a b\nRUN --x y <<\n").problems
+    assert len(p) == 1 and p[0].startswith("Line 2 has a byte that is not ASCII") and "0xC2" in p[0]
+    for t, byte in (("FROM scratch\n\x0bRUN a\n", "0x0B"), ("FROM scratch\n\x0cRUN a\n", "0x0C"), ("FROM scratch\nRUN a\x00\n", "0x00"), ("FROM scratch\nRUN a\x7f\n", "0x7F")):
+        p = check_dockerfile(t).problems
+        assert len(p) == 1 and f"(byte {byte})" in p[0]
+    assert check_dockerfile("FROM scratch\nRUN a\rb\n").problems == ["Line 2 has a carriage return (0x0D) that does not end the line; use LF or CRLF line ends."]
+    assert check_dockerfile("FROM scratch\r\nRUN a\r\n").problems == []
+    assert len(check_dockerfile("FROM scratch\nRUN a\r").problems) == 1
 
 
-def test_does_not_hang_on_flags_separated_by_a_no_break_space():
-    assert check_dockerfile("FROM scratch\nCOPY --link\u00a0--from=x a b\n").problems
+def test_splits_words_on_space_and_tab_only_and_does_not_hang_on_odd_separators():
+    assert check_dockerfile("FROM scratch\nCOPY\t--link\t a b\n").problems == []
+    assert len(check_dockerfile("FROM scratch\nCOPY --link --from=x a b\n").problems) == 1
+
+
+def test_refuses_an_empty_or_comment_line_inside_a_continued_instruction():
+    assert check_dockerfile("FROM scratch\nRUN a \\\n\n  b\n").problems
+    assert check_dockerfile("FROM scratch\nRUN a \\\n   \n  b\n").problems
+
+
+@pytest.mark.parametrize("i", [
+    "COPY --chown=a:b:c x /x", "COPY --chown=$U x /x", "COPY --chmod=999 x /x", "COPY --chmod=75 x /x", "COPY --from=Alpine x /x", "COPY --from=alpine x /x",
+    "COPY --from=3 x /x", "COPY --from=0 x /x --from=0", "COPY --link --link x /x", "HEALTHCHECK --interval=1s CMD true", "HEALTHCHECK --interval=30 CMD true",
+    "HEALTHCHECK --retries=0 CMD true", "HEALTHCHECK --retries=11 CMD true", "HEALTHCHECK --retries=03 CMD true", "HEALTHCHECK --start-interval=500ms CMD true", "HEALTHCHECK --timeout=4s CMD true",
+])
+def test_bad_flag_values(i):
+    assert check_dockerfile(f"FROM scratch AS base\n{i}\n").problems
+
+
+@pytest.mark.parametrize("i", [
+    "COPY --chown=1000:1000 x /x", "COPY --chown=app x /x", "COPY --chmod=0755 x /x", "COPY --chmod=644 x /x", "COPY --from=base /a /b", "COPY --from=0 /a /b",
+    "HEALTHCHECK --interval=30s --timeout=5s --start-period=1m30s --start-interval=1s --retries=10 CMD true", "HEALTHCHECK --start-interval=1500ms CMD true",
+])
+def test_good_flag_values(i):
+    assert check_dockerfile(f"FROM scratch AS base\nFROM scratch\n{i}\n").problems == []
+
+
+def test_from_names_an_earlier_stage_never_an_image_or_the_current_stage():
+    assert check_dockerfile("FROM scratch AS a\nFROM scratch\nCOPY --from=a /x /x\n").problems == []
+    assert len(check_dockerfile("FROM scratch AS a\nCOPY --from=a /x /x\n").problems) == 1
+    assert len(check_dockerfile("FROM scratch AS a\nFROM scratch AS b\nCOPY --from=a /x /x\nCOPY --from=b /x /x\n").problems) == 1
+    assert check_dockerfile("FROM scratch\nCOPY --from=alpine:3 /x /x\n").problems
+    assert len(check_dockerfile("FROM scratch\nCOPY --from=1 /x /x\n").problems) == 1
+
+
+@pytest.mark.parametrize("i", [
+    "COPY $F /x", "COPY a@b /x", "COPY https://x/y /x", "COPY a:b /x", "COPY a\\\\b /x", "COPY //x /x", "COPY repo.git /x", "COPY REPO.GIT /x", "COPY a.git#main /x", "COPY /abs /x",
+    "COPY ../x /x", "COPY a/../../x /x", 'ADD ["../x", "/x"]', 'ADD ["a:b", "/x"]', 'ADD ["a"]', "COPY a", "ADD [", "COPY a /x $F",
+])
+def test_bad_sources(i):
+    assert check_dockerfile(f"FROM scratch\n{i}\n").problems
+
+
+@pytest.mark.parametrize("i", ["COPY a b /x/", "COPY ./a /x", "COPY a/b.txt /x", 'ADD ["a b", "/x"]', "COPY --chown=1:1 a/ /abs/dest"])
+def test_good_sources(i):
+    assert check_dockerfile(f"FROM scratch\n{i}\n").problems == []
+
+
+def test_from_sources_may_be_absolute_but_not_variables():
+    assert check_dockerfile("FROM scratch AS a\nFROM scratch\nCOPY --from=a /abs /x\n").problems == []
+    assert len(check_dockerfile("FROM scratch AS a\nFROM scratch\nCOPY --from=a $X /x\n").problems) == 1
+
+
+def test_lists_the_external_base_images():
+    c = check_dockerfile(f"FROM {PINNED} AS a\nFROM scratch\nFROM a\nFROM {PINNED}\n")
+    assert c.problems == []
+    assert c.bases == [PINNED, PINNED]
+
+
+def test_terminates_on_arbitrary_bytes_and_strings_with_no_exception():
+    import random
+    import time
+
+    rnd = random.Random(12345)
+    frags = ["FROM scratch\n", "RUN ", "--link ", "--from=", "COPY ", "ADD ", "[", '"', "\\\n", "\r\n", "\t", " ", "#", "<<", "--", "=", " ", "\x00", "HEALTHCHECK ", "--retries=", "5s", "$", "@", ":", ".git", "..", "\n"]
+    t0 = time.time()
+    for _ in range(4000):
+        s = "".join(chr(rnd.randrange(0x3000)) if rnd.randrange(8) == 0 else rnd.choice(frags) for _ in range(rnd.randrange(1, 41)))
+        check_dockerfile(s)
+        check_dockerfile(bytes(rnd.randrange(256) for _ in range(rnd.randrange(200))))
+    check_dockerfile("FROM scratch\nADD " + "[" * 100000 + "\n")  # deep nesting must not escape as RecursionError
+    assert time.time() - t0 < 10
 
 
 def test_refuses_an_empty_file_and_one_that_is_too_large():

@@ -2,6 +2,8 @@
 
 A strict subset of the Dockerfile language. Nothing tries to follow BuildKit's parser; whatever lies outside the
 subset is refused, so the server (Go), the cloud (TypeScript) and this port read every accepted file the same way.
+The first rule is that the file is printable ASCII (plus tab, LF and CR before LF): every later rule reads ASCII
+only and words are split on space and tab only.
 Port of dockerfile.ts in the cloud's packages/addon-manifest; the shared cases in tests/compose-cases.json cover it.
 """
 from __future__ import annotations
@@ -9,6 +11,8 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+
+from .duration import parse_duration
 
 #: The largest Dockerfile the rules read.
 DOCKERFILE_MAX_BYTES = 256 * 1024
@@ -20,7 +24,10 @@ _DIRECTIVE = re.compile(r"#[ \t]*(syntax|escape|check)[ \t]*=", re.I)
 _STAGE_NAME = re.compile(r"[a-z][a-z0-9_.-]{0,62}")
 _PLATFORM = re.compile(r"[a-z0-9]+(/[a-z0-9._-]+){0,2}")
 _CANONICAL_INT = re.compile(r"0|-?[1-9][0-9]*")
-_AS = re.compile(r"[aA][sSſ]")
+_SURROGATE = re.compile("[\ud800-\udfff]")
+_CHOWN = re.compile(r"[A-Za-z0-9_.-]+(:[A-Za-z0-9_.-]+)?")
+_CHMOD = re.compile(r"[0-7]{3,4}")
+_FROM_REF = re.compile(r"[a-z0-9][a-z0-9_.-]*")
 
 _INSTRUCTIONS = frozenset((
     "FROM", "RUN", "COPY", "ADD", "ENV", "ARG", "WORKDIR", "USER", "EXPOSE", "CMD", "ENTRYPOINT", "LABEL",
@@ -33,40 +40,17 @@ _FLAGS = {
     "ADD": {"--chown": "=", "--chmod": "=", "--link": ""},
     "HEALTHCHECK": {"--interval": "=", "--timeout": "=", "--start-period": "=", "--start-interval": "=", "--retries": "="},
 }
-#: Go's unicode.IsSpace (what strings.TrimSpace and strings.Fields use).
-_GO_SPACE = frozenset(
-    "\t\n\v\f\r \u0085      　" + "".join(chr(c) for c in range(0x2000, 0x200B))
-)
-
-
 @dataclass
 class DockerfileCheck:
     #: Sentences, for the Dockerfile's own path.
     problems: list[str] = field(default_factory=list)
+    #: The external images its FROM lines name (pinned by digest), in order; not scratch, not stages.
+    bases: list[str] = field(default_factory=list)
 
 
-def _trim_space(s: str) -> str:
-    a, b = 0, len(s)
-    while a < b and s[a] in _GO_SPACE:
-        a += 1
-    while b > a and s[b - 1] in _GO_SPACE:
-        b -= 1
-    return s[a:b]
-
-
-def _fields(s: str) -> list[str]:
-    out: list[str] = []
-    cur: list[str] = []
-    for ch in s:
-        if ch in _GO_SPACE:
-            if cur:
-                out.append("".join(cur))
-            cur = []
-        else:
-            cur.append(ch)
-    if cur:
-        out.append("".join(cur))
-    return out
+def _words(s: str) -> list[str]:
+    """Words, split on space and tab only."""
+    return [w for w in re.split(r"[ \t]+", s) if w]
 
 
 def _cut(s: str, sep: str) -> tuple[str, str, bool]:
@@ -75,59 +59,105 @@ def _cut(s: str, sep: str) -> tuple[str, str, bool]:
 
 
 def _go_lower(s: str) -> str:
-    """Go's strings.ToLower on the characters the checks look for (U+0130 lowers to a plain "i" there)."""
-    return s.replace("İ", "i").lower()
+    """Go's strings.ToLower on what can be in an ASCII file (or a decoded JSON string)."""
+    return s.replace("\u0130", "i").lower()
 
 
 def _js_quote(s: str) -> str:
     return json.dumps(s, ensure_ascii=False, separators=(",", ":"))
 
 
+def _ascii_problem(t: bytes) -> str:
+    """The first byte outside the alphabet: printable ASCII, tab, LF, and CR only right before LF."""
+    line = 1
+    n = len(t)
+    for i, b in enumerate(t):
+        if b == 0x0A:
+            line += 1
+        elif b == 0x09 or 0x20 <= b <= 0x7E:
+            continue
+        elif b == 0x0D and i + 1 < n and t[i + 1] == 0x0A:
+            continue
+        elif b == 0x0D:
+            return f"Line {line} has a carriage return (0x0D) that does not end the line; use LF or CRLF line ends."
+        else:
+            what = "a byte that is not ASCII (a letter with an accent, a special space, a byte order mark or other non-ASCII text)" if b >= 0x80 else "a control character"
+            return f"Line {line} has {what} (byte 0x{b:02X}). A Dockerfile must be plain printable ASCII: letters, digits, punctuation, spaces, tabs and line ends only."
+    return ""
+
+
+def _flag_value_problem(name: str, val: str) -> str:
+    def dur(minimum: float, min_text: str) -> str:
+        d = parse_duration(val)
+        if d is None or d < minimum:
+            return f"HEALTHCHECK {name}={val}: write a duration with its unit (for example 30s) of at least {min_text}."
+        return ""
+
+    if name == "--chown":
+        return "" if _CHOWN.fullmatch(val) else f"the flag --chown={val} must be a user, or user:group, of letters, digits, '_', '.' or '-'."
+    if name == "--chmod":
+        return "" if _CHMOD.fullmatch(val) else f"the flag --chmod={val} must be 3 or 4 octal digits (for example 0755)."
+    if name == "--from":
+        return "" if _FROM_REF.fullmatch(val) else f"the flag --from={val} must be the name or number of an earlier stage (lower-case letters, digits, '_', '.', '-')."
+    if name in ("--interval", "--timeout", "--start-period"):
+        return dur(5e9, "5s")
+    if name == "--start-interval":
+        return dur(1e9, "1s")
+    if name == "--retries":
+        if _CANONICAL_INT.fullmatch(val) and 1 <= int(val) <= 10:
+            return ""
+        return f"HEALTHCHECK --retries={val} must be a whole number from 1 to 10."
+    return ""
+
+
+def _source_problem(kw: str, src: str, from_stage: bool) -> str:
+    """One COPY or ADD source: a path in the build context, or (COPY --from) in that stage; nothing names anything off the machine."""
+    low = _go_lower(src)
+    if src == "":
+        return f"{kw} has an empty source."
+    if "$" in src:
+        return f"{kw} sources may not use variables ({src})."
+    if "@" in src or "://" in src or src.startswith("//") or low.endswith(".git") or ".git#" in low or ":" in src or "\\" in src:
+        return f"{kw} may only take files of the repository ({src} looks like a download, a Git repository or a remote path); it does not download (use RUN with a pinned download, which the reviewer reads)."
+    if from_stage:
+        return ""
+    if src.startswith("/"):
+        return f"{kw} source {src} is an absolute path; sources are paths inside the build context, written relative to it."
+    if ".." in src.split("/"):
+        return f'{kw} source {src} uses ".."; sources stay inside the build context.'
+    return ""
+
+
 def check_dockerfile(inp: "str | bytes") -> DockerfileCheck:
-    """Applies the Dockerfile rules (the strict subset). Bytes are checked as UTF-8 text; a string is taken as it is."""
+    """Applies the Dockerfile rules (the strict subset). A string is taken as its UTF-8 bytes."""
     c = DockerfileCheck()
 
     def fail(m: str) -> DockerfileCheck:
         c.problems.append(m)
         return c
 
-    too_big = f"The Dockerfile is larger than {DOCKERFILE_MAX_BYTES >> 10} KB."
-    if isinstance(inp, str):
-        if len(inp.encode("utf-8", "replace")) > DOCKERFILE_MAX_BYTES:
-            return fail(too_big)
-        text = inp
-    else:
-        if len(inp) > DOCKERFILE_MAX_BYTES:
-            return fail(too_big)
-        try:
-            text = bytes(inp).decode("utf-8")  # strict; a leading byte order mark is kept
-        except UnicodeDecodeError:
-            return fail("The Dockerfile is not UTF-8 text.")
-    if "﻿" in text:
-        return fail("The Dockerfile has a byte order mark (BOM); save it as UTF-8 without one.")
-    if "\x00" in text:
-        return fail("The Dockerfile contains a NUL character.")
+    data = _SURROGATE.sub("\ufffd", inp).encode("utf-8") if isinstance(inp, str) else bytes(inp)
+    if len(data) > DOCKERFILE_MAX_BYTES:
+        return fail(f"The Dockerfile is larger than {DOCKERFILE_MAX_BYTES >> 10} KB.")
+    ap = _ascii_problem(data)
+    if ap:
+        return fail(ap)
+    text = data.decode("ascii")
     if "<<" in text:
         return fail('The Dockerfile contains "<<". Here-documents are not allowed (and "<<" is refused anywhere, also in quotes or comments, so every checker reads the file the same way): put the text in a file and COPY it.')
-    raw = text.split("\n")
-    for i, l in enumerate(raw):
-        if l.endswith("\r"):
-            l = l[:-1]
-        if "\r" in l:
-            return fail(f"Line {i + 1} has a carriage return that does not end the line; use LF or CRLF line ends.")
-        raw[i] = l
+    raw = [l[:-1] if l.endswith("\r") else l for l in text.split("\n")]
 
-    # Lines into instructions. A line continues on the next when its last character is a backslash; a comment or
-    # blank line inside a continued instruction is refused, and so is a backslash followed by spaces at the end of a line.
+    # Lines into instructions. A line continues on the next when its last character is a backslash; an empty line or a
+    # comment inside a continued instruction is refused, and so is a backslash followed by spaces at the end of a line.
     insts: list[tuple[int, str]] = []
     cur, start, in_cont, seen_inst = "", 0, False, False
     for i, l in enumerate(raw):
         t = l.lstrip(" \t")
-        if in_cont and (_trim_space(l) == "" or t.startswith("#")):
+        if in_cont and (t == "" or t.startswith("#")):
             c.problems.append(f"Line {i + 1}: a blank line or a comment inside an instruction continued with \\ is not allowed.")
             continue
         if not in_cont:
-            if _trim_space(l) == "":
+            if t == "":
                 continue
             if t.startswith("#"):
                 if not seen_inst and _DIRECTIVE.match(t):
@@ -146,26 +176,24 @@ def check_dockerfile(inp: "str | bytes") -> DockerfileCheck:
     if in_cont:
         c.problems.append("The last instruction ends with a backslash.")
 
-    stages: list[str] = []  # names of the stages so far ("" unnamed)
-
     def add(line: int, msg: str) -> None:
         c.problems.append(f"Line {line}: {msg}")
 
+    stages: list[str] = []  # names of the stages so far ("" unnamed)
+
     def is_earlier_stage(ref: str, before: int, by_index: bool) -> bool:
-        """ref names one of the first `before` stages, by name or (by_index) by number."""
-        if before <= 0:
+        """The first `before` stages, by name or (by_index) by number."""
+        if before <= 0 or before > len(stages):
             return False
         if _CANONICAL_INT.fullmatch(ref):
-            n = int(ref)
-            return by_index and 0 <= n < before
+            return by_index and 0 <= int(ref) < before
         return any(s != "" and s == ref for s in stages[:before])
 
-    for line, text_ in insts:
-        body = text_.lstrip(" \t")
+    for line, itext in insts:
+        body = itext.lstrip(" \t")
         m = _KEYWORD.match(body)
         if not m:
-            f0 = _fields(body)
-            add(line, f"{_js_quote(f0[0] if f0 else '')} is not an instruction.")
+            add(line, f"{_js_quote((_words(body) or [''])[0])} is not an instruction.")
             continue
         kw = m.group(1).upper()
         if kw not in _INSTRUCTIONS:
@@ -173,27 +201,18 @@ def check_dockerfile(inp: "str | bytes") -> DockerfileCheck:
             continue
         if not stages and kw not in ("FROM", "ARG"):
             add(line, "only ARG may come before the first FROM.")
-        rest = body[len(m.group(1)):].lstrip(" \t")
-        # Flags: the leading words that start with "--".
+        # Flags: the leading words that start with "--". Each round takes one word off the front.
+        args = _words(body[len(m.group(1)):])
         flags: dict[str, str] = {}
-        while True:
-            f = _fields(rest)
-            if not f or not f[0].startswith("--"):
-                break
-            tok = f[0]
-            if not rest.startswith(tok):
-                # Words separated by a space other than a blank or a tab cannot be told apart reliably.
-                add(line, "the flags must be separated by plain spaces or tabs.")
-                rest = ""
-                break
-            rest = rest[len(tok):].lstrip(" \t")
-            if any(q in tok for q in ('"', "'", "`")):
+        while args and args[0].startswith("--"):
+            tok = args[0]
+            args = args[1:]
+            if any(q in tok for q in "\"'`"):
                 add(line, f"the flag {tok} contains a quote; flags may not be quoted.")
                 continue
             name, val, has_val = _cut(tok, "=")
-            allowed = _FLAGS.get(kw, {})
-            known = name in allowed
-            want = allowed.get(name, "")
+            known = name in _FLAGS.get(kw, {})
+            want = _FLAGS[kw][name] if known else ""
             if kw == "RUN":
                 add(line, f"RUN may not have flags ({tok}): no --mount, --network, --security or --device.")
             elif not known:
@@ -206,58 +225,59 @@ def check_dockerfile(inp: "str | bytes") -> DockerfileCheck:
                 add(line, f"the flag {name} is given twice.")
             else:
                 flags[name] = val
+                msg = _flag_value_problem(name, val)
+                if msg:
+                    add(line, msg)
+        rest = " ".join(args)
         if kw == "FROM":
             p = flags.get("--platform")
             if p is not None and not _PLATFORM.fullmatch(p) and p not in ("$BUILDPLATFORM", "$TARGETPLATFORM", "${BUILDPLATFORM}", "${TARGETPLATFORM}"):
                 add(line, f"FROM --platform={p}: the platform must be written out (for example linux/amd64) or be $BUILDPLATFORM or $TARGETPLATFORM.")
-            f = _fields(rest)
             name = ""
-            if len(f) == 1:
+            if len(args) == 1:
                 pass
-            elif len(f) == 3 and _AS.fullmatch(f[1]):
-                name = f[2]
+            elif len(args) == 3 and args[1].lower() == "as":
+                name = args[2]
                 if not _STAGE_NAME.fullmatch(name):
                     add(line, f"the stage name {_js_quote(name)} must be lower-case letters, digits, '.', '_' or '-', starting with a letter.")
             else:
                 add(line, "FROM must be written FROM <image> or FROM <image> AS <name>.")
-            if f:
-                ref = f[0]
+            if args:
+                ref = args[0]
                 if "$" in ref:
                     add(line, f"FROM {ref} uses a variable; write the image out, pinned by digest (name@sha256:...).")
                 elif ref == "scratch" or is_earlier_stage(ref, len(stages), False):
                     pass
                 elif not _DIGEST_REF.fullmatch(ref):
                     add(line, f"the base image {ref} is not pinned by digest (@sha256:...). Pin it: docker buildx imagetools inspect {ref}")
+                else:
+                    c.bases.append(ref)
             stages.append(name)
-        elif kw == "COPY":
+        elif kw in ("COPY", "ADD"):
             frm = flags.get("--from")
-            if frm is not None and not is_earlier_stage(frm, len(stages) - 1, True):
+            from_stage = frm is not None
+            if from_stage and not is_earlier_stage(frm, len(stages) - 1, True):
                 add(line, f"COPY --from={frm} must name an earlier stage of this Dockerfile (by its name or number); to copy from an image, add a stage FROM <image>@sha256:... AS <name>.")
-        elif kw == "ADD":
-            src = rest
-            if _trim_space(rest).startswith("["):
-                lst: list[str] | None = None
+            if rest.startswith("["):
                 try:
-                    v = json.loads(_trim_space(rest))
-                    if isinstance(v, list) and all(isinstance(x, str) or x is None for x in v):
-                        lst = ["" if x is None else x for x in v]
-                except ValueError:
-                    pass
-                if lst is None:
-                    add(line, 'ADD in the ["source", "destination"] form could not be read.')
-                elif len(lst) > 1:
-                    src = " ".join(lst[:-1])
+                    v = json.loads(rest)
+                except (ValueError, RecursionError):
+                    v = None
+                if not isinstance(v, list) or not all(x is None or isinstance(x, str) for x in v):
+                    add(line, f'{kw} in the ["source", "destination"] form could not be read.')
+                    continue
+                lst = ["" if x is None else x for x in v]
             else:
-                f = _fields(rest)
-                if len(f) > 1:
-                    src = " ".join(f[:-1])
-            low = _go_lower(src)
-            if "://" in low or "git@" in low or low.startswith("http:") or low.startswith("https:"):
-                add(line, "ADD may only take files of the repository; it does not download (use RUN with a pinned download, which the reviewer reads).")
-            elif "$" in src:
-                add(line, "ADD sources may not use variables.")
+                lst = args
+            if len(lst) < 2:
+                add(line, f"{kw} needs at least one source and a destination.")
+                continue
+            for src in lst[:-1]:
+                msg = _source_problem(kw, src, from_stage)
+                if msg:
+                    add(line, msg)
         elif kw == "ARG":
-            for a in _fields(rest):
+            for a in args:
                 name = _cut(a, "=")[0]
                 if name.upper().startswith("BUILDKIT_"):
                     add(line, f"the build argument {name} changes how BuildKit builds; it is not allowed.")

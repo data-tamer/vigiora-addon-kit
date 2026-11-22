@@ -16,6 +16,7 @@ import yaml
 
 from .manifest import PINNED_IMAGE_RE, is_rec
 from .dockerfile import check_dockerfile
+from .duration import parse_duration
 from .problems import Problem
 from .yamlload import load_yaml, yaml_error_line
 
@@ -42,9 +43,6 @@ MAX_TMPFS_BYTES = 256 * 1024 * 1024
 MAX_TMPFS_MODE = 0o1777
 _STOP_SIGNALS = frozenset(("SIGTERM", "SIGINT", "SIGQUIT", "SIGKILL"))
 _TMPFS_FLAGS = frozenset(("noexec", "nosuid", "nodev", "ro", "rw"))
-_DURATION = re.compile(r"([0-9]+(\.[0-9]+)?(h|m|s|ms|us|ns))+")
-_DURATION_TERM = re.compile(r"([0-9]+(?:\.[0-9]+)?)(ms|us|ns|h|m|s)")
-_DURATION_UNIT_NS = {"h": 3600e9, "m": 60e9, "s": 1e9, "ms": 1e6, "us": 1e3, "ns": 1.0}
 _OCTAL = re.compile(r"0?[0-7]{1,4}")
 _SIZE = re.compile(r"([0-9]+)([kmg]?)")
 _RESERVED_ENV_PREFIXES = ("DOCKER_", "COMPOSE_", "BUILDKIT_", "VIGIORA_", "HAL_")
@@ -429,19 +427,6 @@ def _cut(s: str, sep: str) -> tuple[str, str, bool]:
     return (s, "", False) if i < 0 else (s[:i], s[i + len(sep):], True)
 
 
-def _parse_duration(v: Any) -> float | None:
-    """A compose duration ("30s", "1m30s") in nanoseconds; only text, and not past what a 64-bit count of nanoseconds holds."""
-    if not isinstance(v, str):
-        return None
-    t = v.strip()
-    if not _DURATION.fullmatch(t):
-        return None
-    total = 0.0
-    for m in _DURATION_TERM.finditer(t):
-        total += float(m.group(1)) * _DURATION_UNIT_NS[m.group(2)]
-    return None if total > 9223372036854775807 else total
-
-
 def _tmpfs_size(v: Any) -> int | None:
     """A tmpfs size: a whole number of bytes, or text with k, m or g (wrapping like a 64-bit count, as the server's does)."""
     if _is_num(v):
@@ -599,6 +584,7 @@ class _Rules:
         self.volumes: set[str] = set()
         self.networks: set[str] = set()
         self.problems: list[Problem] = []
+        self.bases: list[str] = []
 
     def add(self, path: str, message: str) -> None:
         self.problems.append(Problem(path, message))
@@ -787,6 +773,7 @@ class _Rules:
             self.add(p, f'The Dockerfile {p} that service "{name}" builds is not in the repository.')
             return
         c = check_dockerfile(text)
+        self.bases.extend(c.bases)
         for msg in c.problems:
             self.add(p, msg)
 
@@ -998,7 +985,7 @@ class _Rules:
     def service_limits(self, name: str, where: str, svc: dict) -> None:
         """Stop, healthcheck and tmpfs limits, and one key per limit."""
         if "stop_grace_period" in svc:
-            d = _parse_duration(svc["stop_grace_period"])
+            d = parse_duration(svc["stop_grace_period"])
             if d is None or d <= 0 or d > MAX_STOP_GRACE_NS:
                 self.add(where, f'The stop_grace_period of service "{name}" must be a duration up to 30s (for example "10s").')
         if "stop_signal" in svc and not (isinstance(svc["stop_signal"], str) and svc["stop_signal"] in _STOP_SIGNALS):
@@ -1007,7 +994,7 @@ class _Rules:
         if is_rec(hc):
             for k in ("interval", "timeout", "start_period", "start_interval"):
                 if k in hc:
-                    d = _parse_duration(hc[k])
+                    d = parse_duration(hc[k])
                     if d is None or d < MIN_HEALTH_NS:
                         self.add(where, f'The healthcheck {k} of service "{name}" must be a duration of at least 5s.')
             if "retries" in hc and not _is_whole(hc["retries"], 1, MAX_HEALTH_RETRIES):
@@ -1170,23 +1157,14 @@ class _Rules:
                 self.add(where, f'Service "{name}" mounts {why} ({src}), which is not allowed.')
 
 
-def check_compose(
-    text: str, manifest: dict, compose_path: str, protected: Iterable[str] = (), files: FileSource | None = None,
-    server_ports: Iterable[int] = (),
-) -> tuple[list[Problem], ComposeFacts | None]:
-    """The compose rules against the manifest the file belongs to.
-
-    `compose_path` is used for the problem paths and to read relative paths. `protected` are host paths only a
-    server knows (its data and recordings folders); the cloud and the kit leave them out, a server adds them.
-    `server_ports` are the host ports a server itself listens on (added to RESERVED_PORTS). `files` reads the
-    repository's other files: the Dockerfiles a build service uses are checked through it (a Dockerfile it cannot
-    find is a problem).
-    """
+def _check(
+    text: str, manifest: dict, compose_path: str, protected: Iterable[str], files: FileSource | None, server_ports: Iterable[int],
+) -> tuple[list[Problem], ComposeFacts | None, list[str]]:
     data, problem = _parse(text)
     if problem:
-        return [Problem(compose_path, problem)], None
+        return [Problem(compose_path, problem)], None, []
     if not is_rec(data) or not is_rec(data.get("services")) or len(data["services"]) == 0:
-        return [Problem(compose_path, 'The compose file must have a "services:" section with at least one service.')], None
+        return [Problem(compose_path, 'The compose file must have a "services:" section with at least one service.')], None, []
     r = _Rules(manifest, compose_path, protected, data["services"], files, server_ports)
     r.top_level(data)
     dollars: list[str] = []
@@ -1201,4 +1179,25 @@ def check_compose(
             builds += 1
     if r.run.get("source") == "build" and builds == 0:
         r.add(compose_path, 'The manifest says run.source is "build", so the compose file needs a service with a "build:" section.')
-    return r.problems, compose_facts(text)
+    return r.problems, compose_facts(text), sorted(set(r.bases))
+
+
+def check_compose(
+    text: str, manifest: dict, compose_path: str, protected: Iterable[str] = (), files: FileSource | None = None,
+    server_ports: Iterable[int] = (),
+) -> tuple[list[Problem], ComposeFacts | None]:
+    """The compose rules against the manifest the file belongs to.
+
+    `compose_path` is used for the problem paths and to read relative paths. `protected` are host paths only a
+    server knows (its data and recordings folders); the cloud and the kit leave them out, a server adds them.
+    `server_ports` are the host ports a server itself listens on (added to RESERVED_PORTS). `files` reads the
+    repository's other files: the Dockerfiles a build service uses are checked through it (a Dockerfile it cannot
+    find is a problem).
+    """
+    problems, facts, _ = _check(text, manifest, compose_path, protected, files, server_ports)
+    return problems, facts
+
+
+def build_bases(text: str, manifest: dict, compose_path: str, files: FileSource | None = None) -> list[str]:
+    """The external base images (pinned by digest) of every Dockerfile the compose file builds, sorted, each once."""
+    return _check(text, manifest, compose_path, (), files, ())[2]

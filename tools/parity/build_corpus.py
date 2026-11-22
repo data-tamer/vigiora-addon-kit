@@ -5,7 +5,9 @@ from pathlib import Path
 out_dir, dest = Path(sys.argv[1]), Path(sys.argv[2])
 blobs: dict[str, str] = {}
 repos, seen = [], set()
-for line in (out_dir / "calls.jsonl").read_text().splitlines():
+for line in (out_dir / "calls.jsonl").read_text().split("\n"):
+    if not line:
+        continue
     c = json.loads(line)
     files = {}
     for path, b64 in c["files"].items():
@@ -19,7 +21,9 @@ for line in (out_dir / "calls.jsonl").read_text().splitlines():
     repos.append({"files": files, "ok": c["ok"], "problems": c["problems"]})
 units: dict[str, list] = {}
 useen = set()
-for line in (out_dir / "units.jsonl").read_text().splitlines():
+for line in (out_dir / "units.jsonl").read_text().split("\n"):
+    if not line:
+        continue
     u = json.loads(line)
     k = json.dumps([u["kind"], u["input"]], sort_keys=True)
     if k in useen:

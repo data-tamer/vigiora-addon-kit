@@ -15,6 +15,7 @@ from .validate import limits as L
 from .validate import load_dir, validate_addon
 from .validate.compose import check_compose
 from .validate.manifest import ID_RE
+from .baseimages import check_base_images
 
 
 def _flags(manifest: dict, compose_text: str | None) -> list[str]:
@@ -53,7 +54,15 @@ def cmd_validate(args: argparse.Namespace) -> int:
     if not root.is_dir():
         print(f"error: {root} is not a directory", file=sys.stderr)
         return 2
-    result = validate_addon(load_dir(root))
+    files = load_dir(root)
+    result = validate_addon(files)
+    problems = [(p.path, p.message) for p in result.problems]
+    not_checked: list[str] = []
+    if result.ok and result.manifest:
+        # Only once the Dockerfiles passed their own rules: their FROM lines are then reliable.
+        bi = check_base_images(files, result.manifest, pull=args.pull_bases)
+        problems += bi.problems
+        not_checked = bi.not_checked
     compose_text = None
     warnings: list[str] = []
     flags: list[str] = []
@@ -63,22 +72,22 @@ def cmd_validate(args: argparse.Namespace) -> int:
         warnings = _warnings(root, result.manifest, compose_text)
         flags = _flags(result.manifest, compose_text)
     if args.json:
-        print(json.dumps({"ok": result.ok, "problems": [{"path": p.path, "message": p.message} for p in result.problems],
-                          "warnings": warnings, "reviewer_flags": flags}, indent=2))
-        return 0 if result.ok else 1
+        print(json.dumps({"ok": not problems, "problems": [{"path": a, "message": b} for a, b in problems],
+                          "warnings": warnings, "reviewer_flags": flags, "not_checked": not_checked}, indent=2))
+        return 0 if not problems else 1
     print(f"Checking {root.resolve()}")
-    for p in result.problems:
-        print(f"  problem  {p.path}: {p.message}")
+    for path, message in problems:
+        print(f"  problem  {path}: {message}")
     for w in warnings:
         print(f"  warning  {w}")
     for f in flags:
         print(f"  flagged to the reviewer: {f}")
-    if result.ok:
+    if not problems:
         m = result.manifest
         print(f"OK: {m['id']} {m['version']} passes the same checks the Vigiora cloud runs.")
-        print("Not checked here: the id belongs to your account, and the version is higher than your last approved one.")
+        print("Not checked here: " + "; ".join(["the id belongs to your account", "the version is higher than your last approved one", *not_checked]) + ".")
         return 0
-    print(f"{len(result.problems)} problem{'s' if len(result.problems) != 1 else ''}. Fix them and run the check again.")
+    print(f"{len(problems)} problem{'s' if len(problems) != 1 else ''}. Fix them and run the check again.")
     return 1
 
 
@@ -164,6 +173,7 @@ def main(argv: list[str] | None = None) -> int:
     v = sub.add_parser("validate", help="run the checks the Vigiora cloud runs on a repository")
     v.add_argument("dir", nargs="?", default=".")
     v.add_argument("--json", action="store_true", help="machine-readable output")
+    v.add_argument("--pull-bases", action="store_true", help="pull base images that are not on this machine so their ONBUILD can be checked (needs Docker)")
     v.set_defaults(fn=cmd_validate)
     r = sub.add_parser("run-fake", help="start a fake Vigiora server and print the environment for your add-on")
     r.add_argument("--cameras", type=int, default=2)

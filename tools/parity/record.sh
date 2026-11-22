@@ -7,7 +7,7 @@ PKG=$(cd "$1" && pwd)
 OUT=$(mkdir -p "$2" && cd "$2" && pwd)
 rm -f "$OUT/calls.jsonl" "$OUT/units.jsonl"
 cat > "$OUT/vitest.record.config.mjs" <<CFG
-export default { root: '$PKG', test: { globals: true, include: ['test/**/*.test.ts'], setupFiles: ['$OUT/record-setup.ts'] } };
+export default { root: '$PKG', test: { pool: 'forks', poolOptions: { forks: { singleFork: true } }, globals: true, include: ['test/**/*.test.ts'], setupFiles: ['$OUT/record-setup.ts'] } };
 CFG
 cat > "$OUT/record-setup.ts" <<SETUP
 import { appendFileSync } from 'node:fs';

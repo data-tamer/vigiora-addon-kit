@@ -358,6 +358,30 @@
       "problems": []
     },
     {
+      "name": "Dockerfile r5 j CRLF continuation",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\nRUN echo a \\\r\n  b\r\n",
+      "problems": []
+    },
+    {
+      "name": "Dockerfile flag values at their limits",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa AS a\nFROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nCOPY --from=a --chown=app_user.1:grp-2 --chmod=0644 --link /x y\nCOPY --chown=10001 --chmod=755 ./src/a.txt dir/\nHEALTHCHECK --interval=5s --timeout=1m --start-period=5s --start-interval=1s --retries=10 CMD true\nADD [\"a b.tar\", \"/opt/\"]\n",
+      "problems": []
+    },
+    {
       "name": "Dockerfile lower-case instructions",
       "manifest": {
         "run": {
@@ -3141,6 +3165,706 @@
       },
       "compose": "services:\n  a:\n    build: .\n",
       "dockerfile": "ARG BUILDKIT_SYNTAX=evil/frontend\nFROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r5 a no-break space comment hides COPY --from",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nCOPY \\\n # \\\n--from=busybox:1.36 /bin/busybox /bb\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r5 b no-break space comment hides RUN --mount",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN \\\n # \\\n--mount=type=cache,id=shared,target=/c touch /c/m\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r5 c no-break space comment hides RUN --network",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN \\\n # \\\n--network=host echo hi\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r5 d chown split by a Latin byte",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa AS s\nCOPY --chown=0Š--from=busybox:1.36 /bin/busybox /bb\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r5 e chmod split by a Latin byte",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nCOPY --chmod=755Š--from=busybox:1.36 /bin/busybox /bb\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r5 f2 ADD scp-style host",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nADD deploy@nonexistent.invalid:x/y.git /src\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r5 f ADD scp-style GitHub",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nADD deploy@github.com:moby/moby.git /src\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r5 g ADD a host path ending .git",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nADD github.com/moby/moby.git /src\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r5 h2 ADD a .git# reference",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nADD nonexistent.invalid/x/y.git#main /src\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r5 h ADD a GitLab .git# reference",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nADD gitlab.com/gitlab-org/gitlab-foss.git#master /src\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r5 i vertical tab after the keyword",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN\u000becho hi\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r5 k tab comment inside a continuation",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN echo a \\\n\t# c\n b\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r5 l em space comment",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nCOPY \\\n # \\\n--from=busybox:1.36 /bin/busybox /bb\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r5 m next-line comment",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nCOPY \\\n# \\\n--from=busybox:1.36 /bin/busybox /bb\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r5 n healthcheck split by a Latin byte",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nHEALTHCHECK --interval=5sŠ--start-period=1s CMD true\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r5 o2 ADD a scheme with one slash",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nADD HTTPS:/nonexistent.invalid/x /src\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r5 p2 ADD a network path",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nADD //nonexistent.invalid/x /src\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r5 q form feed syntax directive",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "#\fsyntax=nonexistent.invalid/frontend:1\nFROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r5 r form feed escape directive",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "#\fescape=`\nFROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN echo a \\\n`\n--mount=type=cache,target=/c true\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r5 s vertical tab syntax directive",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "#\u000bsyntax=nonexistent.invalid/frontend:1\nFROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r5 t form feed before the equals",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "# syntax\f=nonexistent.invalid/frontend:1\nFROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r5 hang no-break space after --link",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa AS x\nFROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nCOPY --link --from=x a b\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile non-ASCII letter in a comment",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n# café\nRUN true\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile non-ASCII letter in a value",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nENV A=é\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile DEL byte",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN echo \n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile escape byte",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN echo \u001b[0m\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile empty line inside a continuation",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN echo a \\\n\nRUN b\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile spaces-only line inside a continuation",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN echo a \\\n   \n  b\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile COPY chown with a space-like value",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nCOPY --chown=0,1 a /a\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile COPY chown with three parts",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nCOPY --chown=1:2:3 a /a\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile COPY chmod in letters",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nCOPY --chmod=u+x a /a\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile COPY chmod five digits",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nCOPY --chmod=10755 a /a\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile COPY from an image reference",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nCOPY --from=busybox:1.36 /bin/sh /sh\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile COPY from a stage index out of range",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nFROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nCOPY --from=5 /a /b\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile COPY from in capitals",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa AS b\nFROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nCOPY --from=B /a /b\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile HEALTHCHECK interval 4s",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nHEALTHCHECK --interval=4s CMD true\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile HEALTHCHECK timeout without unit",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nHEALTHCHECK --timeout=30 CMD true\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile HEALTHCHECK start-interval 500ms",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nHEALTHCHECK --start-interval=500ms CMD true\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile HEALTHCHECK retries 11",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nHEALTHCHECK --retries=11 CMD true\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile HEALTHCHECK retries 0",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nHEALTHCHECK --retries=0 CMD true\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile HEALTHCHECK flag twice",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nHEALTHCHECK --retries=3 --retries=4 CMD true\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile ENV with a flag",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nENV --x=1 A=1\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile COPY a parent folder",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nCOPY ../secret /s\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile COPY an absolute source",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nCOPY /etc/passwd /p\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile COPY a source with .. inside",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nCOPY a/../../b /b\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile ADD a source with an at sign",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nADD a@b /x\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile ADD a source ending .git",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nADD vendor.git /x\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile ADD a scheme in list form",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nADD [\"git://h/x\", \"/x\"]\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile COPY a source with a colon",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nCOPY c:x /x\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile COPY with only one argument",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nCOPY a\n",
       "problems": [
         "Dockerfile"
       ]

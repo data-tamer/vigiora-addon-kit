@@ -44,8 +44,8 @@ def paths(case: dict, protected: list[str]) -> list[str]:
 def test_file_is_the_format_and_size_this_test_expects():
     assert FILE["format"] == 2
     assert FILE["compose_path"] == "compose.yaml"
-    assert len(CASES) == 357
-    assert len({c["name"] for c in CASES}) == 357
+    assert len(CASES) == 409
+    assert len({c["name"] for c in CASES}) == 409
 
 
 def test_base_manifest_is_a_valid_manifest():

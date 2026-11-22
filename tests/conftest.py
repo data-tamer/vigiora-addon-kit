@@ -20,3 +20,11 @@ def make_client(fake_vigiora, tmp_path):
     yield make
     for c in made:
         c.stop()
+
+
+@pytest.fixture(autouse=True)
+def _no_real_docker(monkeypatch):
+    """The tests never ask the machine's Docker anything: without this fixture's fake, Docker counts as absent."""
+    import vigiora_addon.baseimages as b
+
+    monkeypatch.setattr(b.shutil, "which", lambda name: None)
