@@ -107,6 +107,38 @@ def test_from_sources_may_be_absolute_but_not_variables():
     assert len(check_dockerfile("FROM scratch AS a\nFROM scratch\nCOPY --from=a $X /x\n").problems) == 1
 
 
+def test_continues_a_line_only_on_exactly_one_trailing_backslash():
+    assert check_dockerfile("FROM scratch\nRUN a \\\n  b\n").problems == []
+    assert check_dockerfile("FROM scratch\r\nRUN a \\\r\n  b\r\n").problems == []
+    assert check_dockerfile("FROM scratch\nRUN a \\\\\n").problems == ["Line 2 ends with 2 backslashes; a line may end with at most one (which continues it on the next line)."]
+    assert "ends with 3 backslashes" in check_dockerfile("FROM scratch\nRUN a \\\\\\\n b\n").problems[0]
+    assert check_dockerfile("FROM scratch\nRUN a \\ \n b\n").problems
+    assert "The last instruction ends with a backslash." in check_dockerfile("FROM scratch\nRUN a \\").problems
+    assert check_dockerfile("FROM scratch\nRUN a  \t\n").problems == []
+
+
+@pytest.mark.parametrize("i", ["ENV A=1", "ENV A=1 B=\"x y\" C='z w' D=x\\ y", "LABEL a.b-c=1", "ARG A", "ARG A=1 B", "ARG _x=1"])
+def test_env_label_arg_good_forms(i):
+    assert check_dockerfile(f"FROM scratch\n{i}\n").problems == []
+
+
+@pytest.mark.parametrize("i", ["ENV A 1", "ENV A", "ENV", 'ENV A="x', "ENV A='x", "ENV A=x\\", "LABEL a b", "LABEL =x", "ARG", "ARG 1A", "ARG A-B=1", 'ARG "A', "ARG A B=1 -x"])
+def test_env_label_arg_bad_forms(i):
+    assert check_dockerfile(f"FROM scratch\n{i}\n").problems
+
+
+def test_exposes_the_instruction_list():
+    c = check_dockerfile("ARG V=1\nFROM scratch AS a\nFROM scratch\nCOPY --from=a --link x /y\nENV A=1 \\\n  B=2\n")
+    assert c.problems == []
+    assert c.instructions == [
+        {"stage": -1, "keyword": "ARG", "flags": [], "args": "V=1"},
+        {"stage": 0, "keyword": "FROM", "flags": [], "args": "scratch AS a"},
+        {"stage": 1, "keyword": "FROM", "flags": [], "args": "scratch"},
+        {"stage": 1, "keyword": "COPY", "flags": ["--from=a", "--link"], "args": "x /y"},
+        {"stage": 1, "keyword": "ENV", "flags": [], "args": "A=1 B=2"},
+    ]
+
+
 def test_lists_the_external_base_images():
     c = check_dockerfile(f"FROM {PINNED} AS a\nFROM scratch\nFROM a\nFROM {PINNED}\n")
     assert c.problems == []

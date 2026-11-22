@@ -26,6 +26,8 @@ _PLATFORM = re.compile(r"[a-z0-9]+(/[a-z0-9._-]+){0,2}")
 _CANONICAL_INT = re.compile(r"0|-?[1-9][0-9]*")
 _SURROGATE = re.compile("[\ud800-\udfff]")
 _CHOWN = re.compile(r"[A-Za-z0-9_.-]+(:[A-Za-z0-9_.-]+)?")
+_KV = re.compile(r"[A-Za-z0-9_.-]+=")
+_ARG = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(=|$)")
 _CHMOD = re.compile(r"[0-7]{3,4}")
 _FROM_REF = re.compile(r"[a-z0-9][a-z0-9_.-]*")
 
@@ -46,6 +48,8 @@ class DockerfileCheck:
     problems: list[str] = field(default_factory=list)
     #: The external images its FROM lines name (pinned by digest), in order; not scratch, not stages.
     bases: list[str] = field(default_factory=list)
+    #: The file as the checker read it, in order (stage, keyword, flags, args) for the differential tests.
+    instructions: list[dict] = field(default_factory=list)
 
 
 def _words(s: str) -> list[str]:
@@ -65,6 +69,49 @@ def _go_lower(s: str) -> str:
 
 def _js_quote(s: str) -> str:
     return json.dumps(s, ensure_ascii=False, separators=(",", ":"))
+
+
+def _shell_words(s: str) -> "list[str] | None":
+    """ENV, LABEL and ARG words, as the Dockerfile splits them: spaces and tabs separate words outside quotes; "..." and
+    '...' quote; a backslash outside single quotes takes the next character. None when a quote is not closed or a
+    backslash ends the text."""
+    out: list[str] = []
+    cur: list[str] = []
+    in_word = False
+    quote = ""
+    i, n = 0, len(s)
+    while i < n:
+        ch = s[i]
+        if quote == "'":
+            if ch == "'":
+                quote = ""
+            cur.append(ch)
+        elif ch == "\\":
+            if i + 1 >= n:
+                return None
+            cur.append(ch + s[i + 1])
+            i += 1
+            in_word = True
+        elif quote == '"':
+            if ch == '"':
+                quote = ""
+            cur.append(ch)
+        elif ch in " \t":
+            if in_word:
+                out.append("".join(cur))
+                cur = []
+                in_word = False
+        else:
+            if ch in "\"'":
+                quote = ch
+            cur.append(ch)
+            in_word = True
+        i += 1
+    if quote:
+        return None
+    if in_word:
+        out.append("".join(cur))
+    return out
 
 
 def _ascii_problem(t: bytes) -> str:
@@ -165,7 +212,16 @@ def check_dockerfile(inp: "str | bytes") -> DockerfileCheck:
                 continue
             start = i + 1
             seen_inst = True
-        if l.rstrip(" \t").endswith("\\") and not l.endswith("\\"):
+        # The line's ending: exactly one backslash as its very last character continues it. Two or more backslashes, or a
+        # backslash followed by spaces or tabs, are refused.
+        trimmed = l.rstrip(" \t")
+        n_back = len(trimmed) - len(trimmed.rstrip("\\"))
+        if n_back >= 2:
+            c.problems.append(f"Line {i + 1} ends with {n_back} backslashes; a line may end with at most one (which continues it on the next line).")
+            insts.append((start, cur + l))
+            cur, in_cont = "", False
+            continue
+        if trimmed.endswith("\\") and not l.endswith("\\"):
             c.problems.append(f"Line {i + 1}: a backslash that continues the line must be its last character (no spaces after it).")
         if l.endswith("\\"):
             cur += l[:-1]
@@ -229,6 +285,8 @@ def check_dockerfile(inp: "str | bytes") -> DockerfileCheck:
                 if msg:
                     add(line, msg)
         rest = " ".join(args)
+        every = _words(body[len(m.group(1)):])
+        c.instructions.append({"stage": len(stages) if kw == "FROM" else len(stages) - 1, "keyword": kw, "flags": every[: len(every) - len(args)], "args": rest})
         if kw == "FROM":
             p = flags.get("--platform")
             if p is not None and not _PLATFORM.fullmatch(p) and p not in ("$BUILDPLATFORM", "$TARGETPLATFORM", "${BUILDPLATFORM}", "${TARGETPLATFORM}"):
@@ -276,7 +334,24 @@ def check_dockerfile(inp: "str | bytes") -> DockerfileCheck:
                 msg = _source_problem(kw, src, from_stage)
                 if msg:
                     add(line, msg)
+        elif kw in ("ENV", "LABEL"):
+            ws = _shell_words(rest)
+            if ws is None or not ws:
+                add(line, f"{kw} could not be read (a quote is not closed, or it is empty).")
+            else:
+                for w in ws:
+                    if not _KV.match(w):
+                        add(line, f"{kw} must be written as name=value pairs ({_js_quote(w)} is not one); the old form {kw} name value is not allowed.")
+                        break
         elif kw == "ARG":
+            ws = _shell_words(rest)
+            if ws is None or not ws:
+                add(line, "ARG could not be read (a quote is not closed, or it is empty).")
+            else:
+                for w in ws:
+                    if not _ARG.match(w):
+                        add(line, f"ARG takes names, or name=value ({_js_quote(w)} is neither).")
+                        break
             for a in args:
                 name = _cut(a, "=")[0]
                 if name.upper().startswith("BUILDKIT_"):

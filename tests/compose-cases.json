@@ -358,6 +358,54 @@
       "problems": []
     },
     {
+      "name": "Dockerfile r6 ENV and LABEL pairs with quotes and escapes",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nENV A=1 B=\"two words\" C='x y' D=a\\ b\nLABEL org.opencontainers.image.title=\"x\" a.b-c_d=1\nARG X Y=2\n",
+      "problems": []
+    },
+    {
+      "name": "Dockerfile r6 backslashes inside a line",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN printf 'a\\\\b' && echo c\\d\n",
+      "problems": []
+    },
+    {
+      "name": "Dockerfile r6 trailing spaces after a plain line",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  \nRUN echo a   \nCMD [\"x\"]\t\n",
+      "problems": []
+    },
+    {
+      "name": "Dockerfile r6 comment ending in backslashes",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n# note \\\\\n# note \\\nRUN true\n",
+      "problems": []
+    },
+    {
       "name": "Dockerfile r5 j CRLF continuation",
       "manifest": {
         "run": {
@@ -3165,6 +3213,244 @@
       },
       "compose": "services:\n  a:\n    build: .\n",
       "dockerfile": "ARG BUILDKIT_SYNTAX=evil/frontend\nFROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r6 ENV pair then a bare word",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nENV A=1 b\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r6 ENV continued into the next instruction",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nENV A=1 B=\"two words\"\\\nADD --link files.tar /opt/\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r6 LABEL continued into a word",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nLABEL a=b\\\nWORKDIR /app\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r6 ENV in the old form",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nENV A 1\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r6 ENV with an open quote",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nENV A=\"x\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r6 LABEL with an escaped hash word",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nLABEL a=bx \\# y\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r6 ARG with a bare second word that is not a name",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nARG X=1 /x\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r6 two backslashes end RUN, COPY from an image follows",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN echo a \\\\\nCOPY --from=alpine:3.20 /bin/sh /sh\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r6 two backslashes end RUN, ADD from the internet follows",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN echo a\\\\\nADD https://example.com/x /x\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r6 two backslashes end RUN, RUN with mount follows",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN echo \\\\\nRUN --mount=type=cache,target=/c --network=host true\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r6 three backslashes",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN echo a \\\\\\\n  b\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r6 four backslashes",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN echo a \\\\\\\\\nRUN true\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r6 two backslashes then spaces",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN echo a \\\\  \nRUN true\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r6 two backslashes with CRLF",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\nRUN echo a \\\\\r\nRUN true\r\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r6 backslash then a tab",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN echo a \\\t\n  b\n",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r6 two backslashes on the last line",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nRUN echo \\\\",
+      "problems": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "name": "Dockerfile r6 FROM ending in two backslashes",
+      "manifest": {
+        "run": {
+          "images": null,
+          "source": "build"
+        }
+      },
+      "compose": "services:\n  a:\n    build: .\n",
+      "dockerfile": "FROM docker.io/ada/plate-reader@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \\\\\nRUN true\n",
       "problems": [
         "Dockerfile"
       ]
