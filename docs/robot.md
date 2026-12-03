@@ -5,7 +5,7 @@ AI patrol and Bluetooth jobs (scan, find keyboards, play a melody on a Bluetooth
 **through Vigiora**, never to the robot directly: Vigiora holds the robot's password, knows when it is away in a
 Bluetooth job or on a patrol, and applies the safety rules.
 
-It needs Vigiora Server API 1.135.0 or later.
+It needs Vigiora Server 1.15.0 (API 1.135.0) or later.
 
 ## What the owner sees
 

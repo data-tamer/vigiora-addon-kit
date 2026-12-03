@@ -2,7 +2,7 @@
 
 ## 0.3.0 (2026-12-03)
 
-Add-ons can control a Vigiora Robot through Vigiora (Vigiora Server API 1.135.0). See docs/robot.md.
+Add-ons can control a Vigiora Robot through Vigiora (Vigiora Server 1.15.0, API 1.135.0). See docs/robot.md.
 
 - `Client.robot(camera_id) -> Robot`: `state()`, `move()`/`drive()`/`turn()`, `stop()`, `light()`, `camera()`, `wifi_motion()`, `set_wifi_motion()`, `sense()`, `patrol()`/`stop_patrol()`, `bluetooth()`, `bluetooth_scan()`, `find_keyboards()`, `play_melody()`, `job()`, `wait_job()`, `snapshot()`. `Client.robots()` lists the assigned robots, `Client.watch_robots()` yields `robot.wifi_motion.started/ended`, `robot.online/offline` and `robot.job.finished` by polling.
 - `Client.snapshot(camera_id)`: a JPEG frame of an assigned camera (`GET /api/hal/frame`).

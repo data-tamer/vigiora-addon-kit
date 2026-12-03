@@ -14,7 +14,7 @@ the owner allows when installing it, and the robot camera must be assigned to it
     job = robot.play_melody("C4:300 E4:300 G4:600")
     print(robot.wait_job(job).status)        # the robot is away for ~20-40 s during a Bluetooth job
 
-Paths: GET/POST /api/v1/cameras/{id}/robot/... with the add-on token (Vigiora Server API 1.135.0 and later).
+Paths: GET/POST /api/v1/cameras/{id}/robot/... with the add-on token (Vigiora Server 1.15.0, API 1.135.0, and later).
 """
 from __future__ import annotations
 
