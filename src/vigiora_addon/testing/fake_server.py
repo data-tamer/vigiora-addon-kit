@@ -28,9 +28,11 @@ MAX_EVENT_BODY = 4 * 1024 * 1024
 TINY_JPEG = base64.b64decode(
     "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/"
     "wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==")
-_ROBOT_PATH = re.compile(r"^/api/v1/cameras/(\d+)/(robot(?:/.*)?|ptz/actions/move)$")
+_ROBOT_PATH = re.compile(r"^/api/v1/cameras/(\d+)/(robot(?:/.*)?|ptz/actions/(?:move|stop))$")
+_V1 = "/api/v1/"
 MOVE_RATE_PER_S = 5
-SCAN_RATE_PER_MIN = 1
+BLE_JOBS_PER_MIN = 1
+STOP_WINS_S = 3.0
 
 
 def _new_robot(camera_id: int) -> dict[str, Any]:
@@ -39,7 +41,9 @@ def _new_robot(camera_id: int) -> dict[str, Any]:
             "camera_status": {"on": True, "paused_reason": None, "resolution": "640x480", "fps": 12},
             "wifi_motion": {"enabled": True, "valid": True, "motion": False, "score": 60.0, "baseline": 60.0, "threshold": 108.0,
                             "threshold_auto": True, "warming_up": False, "packets_per_s": 50, "rssi": -60},
-            "bluetooth": True, "patrol_running": False, "driven_by": None, "busy_job": None}
+            "bluetooth": True, "patrol_running": False, "driven_by": None, "driven_by_name": None,
+            "reset": {"reason": "power_on"}, "busy_job": None, "stopped_by": None, "stopped_at": 0.0}
+_PRIVATE = ("bluetooth", "busy_job", "stopped_by", "stopped_at")
 
 
 def _iso(t: float | None = None) -> str:
@@ -157,6 +161,14 @@ class FakeVigiora:
             wm = self._robots[camera_id]["wifi_motion"]
             wm["motion"] = bool(motion)
             wm["score"] = score if score is not None else (180.0 if motion else 60.0)
+            self._cond.notify_all()
+
+    def press_stop(self, camera_id: int, by: str = "person") -> None:
+        """A person (or another add-on) presses Stop: the robot stops, and add-on moves get 409 robot_busy
+        (reason "stopped") for 3 s."""
+        with self._cond:
+            r = self._robots[camera_id]
+            r.update(moving=False, driven_by=None, driven_by_name=None, stopped_by=by, stopped_at=time.monotonic())
             self._cond.notify_all()
 
     def allow_robot(self, allowed: bool = True, service_name: str | None = None) -> None:
@@ -339,6 +351,11 @@ class FakeVigiora:
         m = _ROBOT_PATH.match(path)
         if m:
             return self._robot_route(h, method, int(m.group(1)), m.group(2))
+        if path.startswith(_V1):
+            # every other v1 route refuses an add-on token
+            if self._auth(h) is None:
+                return
+            return self._v1_error(h, 403, "not_allowed", "add-ons may not use this route", reason="not_robot_route")
         if not path.startswith("/api/hal/"):
             return h._send(404, {"error": "Not found"})
         t = self._auth(h)
@@ -485,33 +502,44 @@ class FakeVigiora:
 
         if cam is None:
             return done(404, code="not_found", msg="camera not found")
-        if not allowed or cid not in self._assigned(t):
-            return done(403, code="not_allowed", msg="this add-on may not control this robot")
+        if not allowed:
+            return done(403, code="not_allowed", msg="robot access is off for this add-on", reason="robot_access_off")
+        if cid not in self._assigned(t):
+            return done(403, code="not_allowed", msg="this camera is not assigned to the add-on", reason="not_assigned")
         if r is None:
-            return done(409, code="not_a_robot", msg="this camera is not a robot")
-        if action == "robot/actions/stop" and method == "POST":
+            return done(403, code="not_allowed", msg="this camera is not a robot", reason="not_a_robot")
+        if action in ("robot/actions/stop", "ptz/actions/stop") and method == "POST":
             with self._lock:
-                r["moving"], r["driven_by"] = False, None
+                r.update(moving=False, driven_by=None, driven_by_name=None)
             return done(200, {"status": "stopped"})
         if action == "robot" and method == "GET" and (r["online"] or r["busy_job"]):
-            return done(200, {k: v for k, v in r.items() if k not in ("bluetooth", "busy_job")}
-                        | {"bluetooth_away": r["busy_job"] is not None})
-        if not action.startswith(("robot/jobs/", "robot/bluetooth")):
+            return done(200, {k: v for k, v in r.items() if k not in _PRIVATE}
+                        | {"bluetooth_away": r["busy_job"] is not None, "online": r["online"] and not r["busy_job"]})
+        if not action.startswith(("robot/jobs/", "robot/bluetooth")) and not (action == "robot/patrol" and method == "GET"):
             if r["busy_job"]:
-                return done(409, code="robot_busy", msg="the robot is away in a Bluetooth job", job_id=r["busy_job"])
+                return done(409, code="robot_busy", msg="the robot is away in a Bluetooth job", reason="bluetooth", job_id=r["busy_job"])
             if not r["online"]:
                 return done(423, code="robot_offline", msg="the robot is offline")
         if action == "ptz/actions/move" and method == "POST":
+            if r["stopped_by"] and r["stopped_by"] != svc:
+                left = STOP_WINS_S - (time.monotonic() - r["stopped_at"])
+                if left > 0:
+                    return done(409, code="robot_busy", msg="someone pressed Stop", reason="stopped", job_id="",
+                                retry_after=round(left, 2))
             wait = self._rate_ok(svc, "move", 1.0, MOVE_RATE_PER_S)
             if wait:
-                return done(429, code="rate_limited", msg="too many moves", retry_after=wait)
+                return done(429, code="rate_limited", msg="too many moves", retry_after=wait, retry_after_seconds=wait)
             if r["patrol_running"]:
-                return done(409, code="robot_busy", msg="the robot is patrolling")
-            ms = body.get("duration_ms", 400)
-            if not isinstance(ms, int) or not 1 <= ms <= 5000:
-                return done(400, code="validation_error", msg="duration_ms must be 1 to 5000", field="duration_ms")
+                return done(409, code="robot_busy", msg="the robot is patrolling", reason="patrol", job_id="patrol")
+            if body.get("hold"):
+                if "duration_ms" in body:
+                    return done(400, code="validation_error", msg="duration_ms is not allowed with hold", field="duration_ms")
+            else:
+                ms = body.get("duration_ms", 400)
+                if not isinstance(ms, int) or not 1 <= ms <= 5000:
+                    return done(400, code="validation_error", msg="duration_ms must be 1 to 5000", field="duration_ms")
             with self._lock:
-                r["driven_by"] = svc
+                r["driven_by"], r["driven_by_name"] = svc, svc
             return done(200, {"status": "moved"})
         if action == "robot/light":
             return done(200, dict(r["light"]))
@@ -545,14 +573,13 @@ class FakeVigiora:
                 return done(409, code="ble_unsupported", msg="this robot has no Bluetooth")
             if r["low_battery"]:
                 return done(409, code="battery_low", msg="charge the robot first")
-            if r["busy_job"] or r["patrol_running"]:
-                return done(409, code="robot_busy", msg="the robot is busy", job_id=r["busy_job"])
-            if action != "robot/actions/play-melody":
-                wait = self._rate_ok(svc, "scan", 60.0, SCAN_RATE_PER_MIN)
-                if wait:
-                    return done(429, code="rate_limited", msg="one Bluetooth scan a minute", retry_after=wait)
-            elif not body.get("melody") and not body.get("notes"):
+            if r["patrol_running"]:
+                return done(409, code="robot_busy", msg="the robot is patrolling", reason="patrol", job_id="patrol")
+            if action == "robot/actions/play-melody" and not body.get("melody") and not body.get("notes"):
                 return done(400, code="validation_error", msg="melody or notes required", field="melody")
+            wait = self._rate_ok(svc, "ble", 60.0, BLE_JOBS_PER_MIN)
+            if wait:
+                return done(429, code="rate_limited", msg="one Bluetooth job a minute", retry_after=wait, retry_after_seconds=wait)
             kind = action.rsplit("/", 1)[1].replace("-", "_")
             jid = f"job-{len(self._jobs) + 1}"
             result = {"bluetooth-scan": {"devices": [{"address": "aa:bb:cc:dd:ee:ff", "name": "FP-10", "rssi": -70}]},

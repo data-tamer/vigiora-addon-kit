@@ -42,12 +42,34 @@ class RateLimited(Transient):
 
 
 class NotAllowed(Forbidden):
-    """403 not_allowed: the manifest lacks robot:control, the robot is not assigned to the add-on, or the owner
-    turned the add-on's robot access off."""
+    """403 not_allowed. `reason`: scope_missing (no robot:control), addon_disabled (stopped, revoked, suspended),
+    robot_access_off (the owner switched robot access off), not_assigned, not_a_robot, not_robot_route (a v1 route
+    add-ons may not use) or not_an_addon."""
+
+    @property
+    def reason(self) -> str:
+        return str(self.details.get("reason") or "")
 
 
 class RobotBusy(AddonError):
-    """409 robot_busy: the robot is on a route, patrolling or in a Bluetooth job (`details["job_id"]`)."""
+    """409 robot_busy. `reason`: bluetooth (away in a Bluetooth job, `job_id` is its id), patrol (`job_id` is
+    "patrol"), or stopped (a person or another add-on pressed Stop in the last 3 s: moves are refused for
+    `retry_after` seconds; Stop always wins)."""
+
+    @property
+    def reason(self) -> str:
+        return str(self.details.get("reason") or "")
+
+    @property
+    def job_id(self) -> str:
+        return str(self.details.get("job_id") or "")
+
+    @property
+    def retry_after(self) -> float:
+        try:
+            return float(self.details.get("retry_after") or 0)
+        except (TypeError, ValueError):
+            return 0.0
 
 
 class RobotOffline(AddonError):
@@ -63,7 +85,8 @@ class BatteryLow(AddonError):
 
 
 class NotARobot(AddonError):
-    """409 not_a_robot: the camera is not a Vigiora Robot."""
+    """409 not_a_robot: the camera is not a Vigiora Robot (people's API). An add-on gets NotAllowed with
+    reason "not_a_robot" instead."""
 
 
 #: v1 error code -> exception class.

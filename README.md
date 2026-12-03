@@ -100,7 +100,7 @@ Client.from_env(service_name="", env=None, **kw)   # env defaults to os.environ
 | `install_signal_handlers()` | SIGTERM and SIGINT call `stop()`. Call from the main thread. |
 | `snapshot(camera_id, width=640) -> bytes` | A current JPEG frame of an assigned camera. |
 | `robot(camera_id) -> Robot` | A Vigiora Robot: state, drive, stop, light, camera, Wi-Fi movement, room scan, patrol, Bluetooth jobs. Needs `robot:control`. See [docs/robot.md](docs/robot.md). |
-| `robots() -> list[int]` | The assigned cameras that are robots this add-on may control. |
+| `robots() -> list[int]` | The assigned cameras that are robots this add-on may control. Snapshots need `streams:read`. |
 | `watch_robots(camera_ids=None, interval=2.0)` | An iterator of `robot.*` events (Wi-Fi movement, online/offline, job finished). |
 
 Failed calls are retried (no connection, timeout, 429, 5xx) with exponential backoff and jitter, 5 attempts by default (`RetryPolicy(attempts, base_sec, cap_sec, jitter)`). A retried POST can arrive twice if the first answer was lost. Errors, all subclasses of `AddonError` (which has `.status`, and `.code` and `.details` for `/api/v1` answers): `Unauthorized` (401), `Forbidden` (403), `NotFound` (404), `Transient` (retries ran out; `RateLimited` for 429), `NotEnrolled` (no token and no key). Robot calls add `NotAllowed`, `RobotBusy`, `RobotOffline`, `RobotUnsupported`, `BatteryLow` and `NotARobot` ([docs/robot.md](docs/robot.md#errors)).

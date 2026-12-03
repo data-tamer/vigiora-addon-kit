@@ -9,20 +9,23 @@ It needs Vigiora Server 1.15.0 (API 1.135.0) or later.
 
 ## What the owner sees
 
-1. Your manifest asks for `robot:control`:
+1. Your manifest asks for `robot:control`, plus `cameras:read` to list the assigned cameras and `streams:read` for
+   snapshots:
 
    ```yaml
    permissions:
-     scopes: [cameras:read, events:write, robot:control]
+     scopes: [cameras:read, streams:read, events:write, robot:control]
    ```
 
 2. When the owner installs the add-on, Vigiora says plainly that it **can drive the robot and use its camera, light,
    sensors and Bluetooth**, and the owner must allow it.
 3. The owner assigns the robot camera to the add-on, like any camera.
-4. The add-on's page has a **Robot access** switch. Turning it off (or stopping, disabling or removing the add-on)
-   stops the robot, and every command after that is `403 not_allowed`.
+4. The add-on's page has a **Robot access** switch. Turning it off (or stopping, revoking, suspending or removing
+   the add-on) stops the robot if your add-on was driving it, and every command after that is `403 not_allowed`.
 5. While your add-on drives, the robot's live view shows "Driven by <your add-on>" and a Stop button. Every command
-   is written to an audit log on your add-on's page.
+   is written to an audit log on your add-on's page (commands and refusals; plain reads are not logged).
+6. Only the robot routes below accept an add-on token. Any other `/api/v1` route answers `403 not_allowed`
+   (reason `not_robot_route`).
 
 ## The code
 
@@ -69,8 +72,8 @@ from it, with the same names, and your code will not change.
 
 | Method | Route | Notes |
 |---|---|---|
-| `state() -> RobotState` | `GET /robot` | `online`, `firmware`, `moving`, `low_battery`, `battery_pct`, `light_on`, `camera_on`, `wifi_motion`, `wifi_motion_score`, `bluetooth_away`, `patrol_running`, `driven_by`, `raw` |
-| `move(forward=, turn=, ms=)` | `POST /ptz/actions/move` | -1..1 each; `ms` 1 to 5000, then it stops by itself. A move sent while one runs is dropped (`coalesced`). |
+| `state() -> RobotState` | `GET /robot` | `online`, `firmware`, `moving`, `low_battery`, `battery_pct` (None unless the firmware reports it), `light_on`, `camera_on`, `wifi_motion`, `wifi_motion_score`, `bluetooth_away`, `patrol_running`, `driven_by`, `driven_by_name`, `reset_reason`, `raw` |
+| `move(forward=, turn=, ms=, hold=False)` | `POST /ptz/actions/move` | -1..1 each; `ms` 1 to 5000, then it stops by itself. A move sent while one runs is dropped (`coalesced`). `hold=True`: keeps moving until `stop()` or until the call is not repeated within ~1.2 s; repeat it every ~400 ms. |
 | `drive(forward, ms)`, `turn(amount, ms)` | same | shortcuts |
 | `stop()` | `POST /robot/actions/stop` | stops the wheels and a route; always allowed |
 | `light(on, level=, seconds=)`, `light_state()` | `/robot/actions/light`, `/robot/light` | level 1..120 |
@@ -81,7 +84,7 @@ from it, with the same names, and your code will not change.
 | `bluetooth()` | `GET /robot/bluetooth` | saved keyboard, last scan, built-in melodies |
 | `bluetooth_scan()`, `find_keyboards()`, `play_melody(...)` | `POST /robot/actions/...` | a Bluetooth **job**, see below |
 | `job(id)`, `wait_job(id, timeout)` | `GET /robot/jobs/{id}` | |
-| `snapshot(width=640)` | `GET /api/hal/frame` | a JPEG |
+| `snapshot()` | `GET /api/hal/frame` | a JPEG; needs `streams:read` |
 
 Routes are under `/api/v1/cameras/{camera_id}`.
 
@@ -89,7 +92,9 @@ Routes are under `/api/v1/cameras/{camera_id}`.
 
 The robot cannot keep Wi-Fi, its camera and Bluetooth going together. For a Bluetooth job it restarts into a
 Bluetooth-only mode, does the job and restarts back: it is **away for about 20 to 40 seconds**. Meanwhile `state()`
-says `online=False, bluetooth_away=True` and other commands answer `409 robot_busy` (with `details["job_id"]`).
+says `online=False, bluetooth_away=True`; `job()`, `bluetooth()`, `patrol_state()` and `stop()` keep working, and
+every other call (even `light_state()` and `wifi_motion()`) answers `409 robot_busy` with reason `bluetooth` and the
+job id.
 Only Bluetooth MIDI keyboards may be played. A melody is `"C4:300 E4:300 R:200 G4:600"` (note:milliseconds, `R` is a
 rest), a built-in melody name from `bluetooth()["melodies"]`, or `notes=[{"n": 60, "v": 90, "ms": 300, "at": 0}]`.
 
@@ -97,15 +102,16 @@ rest), a built-in melody name from `bluetooth()["melodies"]`, or `notes=[{"n": 6
 
 | Exception | Status / code | When |
 |---|---|---|
-| `NotAllowed` | 403 `not_allowed` | no `robot:control`, the robot is not assigned, or robot access is off |
-| `RobotBusy` | 409 `robot_busy` | on a patrol or a route, or away in a Bluetooth job |
-| `RobotOffline` | 423 `robot_offline` | switched off or out of Wi-Fi |
+| `NotAllowed` | 403 `not_allowed` | `.reason`: `scope_missing` (no `robot:control`), `addon_disabled` (stopped, revoked, failed or suspended), `robot_access_off`, `not_assigned`, `not_a_robot`, `not_robot_route`, `not_an_addon` |
+| `RobotBusy` | 409 `robot_busy` | `.reason`: `bluetooth` (away in a job; `.job_id`), `patrol` (`.job_id` is "patrol"), `stopped` (a person or another add-on pressed Stop in the last 3 s: moves are refused for `.retry_after` seconds; this is how Stop wins) |
+| `RobotOffline` | 423 `robot_offline` | Vigiora has no fresh reading of the robot (about 30 s): switched off or out of Wi-Fi |
 | `RobotUnsupported` | 409 `robot_unsupported`, `ble_unsupported`, `light_unsupported` | the robot's firmware lacks it |
 | `BatteryLow` | 409 `battery_low` | charge it before a Bluetooth job |
-| `NotARobot` | 409 `not_a_robot` | the camera is not a Vigiora Robot |
-| `RateLimited` | 429 `rate_limited` | about 5 moves a second, 1 Bluetooth scan a minute; `.retry_after`. The client waits and retries first. |
+| `RateLimited` | 429 `rate_limited` | more than 5 moves a second, or more than 1 Bluetooth job a minute (scan, find keyboards and play melody share it); `.retry_after`. The client waits and retries first. |
+| `Unauthorized` | 401 `unauthenticated` | the token is unknown or revoked |
 
-Every exception has `.status`, `.code` and `.details`.
+Every exception has `.status`, `.code` and `.details`. Stops are never refused, rate limited or blocked by busy or
+offline.
 
 ## Being a good driver
 
@@ -124,6 +130,7 @@ with FakeVigiora(cameras=1) as fake:
     fake.set_wifi_motion(7, True)              # someone walks past
     fake.set_robot(7, online=False)            # switched off
     fake.allow_robot(False)                    # the owner turned robot access off
+    fake.press_stop(7)                         # a person pressed Stop: moves get robot_busy "stopped" for 3 s
     fake.job_seconds = 0.3                     # how long a Bluetooth job keeps it away
     fake.robot(7); fake.robot_log              # its state, and every command your add-on sent
 ```

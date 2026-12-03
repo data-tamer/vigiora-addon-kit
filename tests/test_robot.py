@@ -2,7 +2,7 @@ import time
 
 import pytest
 
-from vigiora_addon import (BatteryLow, NotAllowed, NotARobot, RateLimited, RobotBusy, RobotOffline, RobotUnsupported)
+from vigiora_addon import (BatteryLow, NotAllowed, RateLimited, RobotBusy, RobotOffline, RobotUnsupported)
 from vigiora_addon.robot import JOB_FINISHED, ROBOT_OFFLINE, ROBOT_ONLINE, WIFI_MOTION_ENDED, WIFI_MOTION_STARTED
 from vigiora_addon.validate import validate_manifest_object
 
@@ -58,9 +58,38 @@ def test_unassigned_robot_is_not_allowed(fake_vigiora, addon_client):
         addon_client.robot(9).state()
 
 
-def test_a_plain_camera_is_not_a_robot(addon_client):
-    with pytest.raises(NotARobot):
+def test_a_plain_camera_is_not_allowed_as_a_robot(addon_client):
+    with pytest.raises(NotAllowed) as e:
         addon_client.robot(1).state()
+    assert e.value.reason == "not_a_robot"
+
+
+def test_other_v1_routes_are_not_allowed(addon_client):
+    with pytest.raises(NotAllowed) as e:
+        addon_client._request("GET", "/api/v1/cameras")
+    assert e.value.reason == "not_robot_route"
+
+
+def test_stop_by_someone_else_wins_for_a_few_seconds(fake_vigiora, robot):
+    robot.drive(0.3)
+    fake_vigiora.press_stop(ROBOT)
+    with pytest.raises(RobotBusy) as e:
+        robot.drive(0.3)
+    assert e.value.reason == "stopped" and 0 < e.value.retry_after <= 3
+    robot.stop()                                     # stops are never refused
+
+
+def test_hold_move_sends_no_duration(fake_vigiora, robot):
+    robot.move(forward=0.4, hold=True)
+    assert fake_vigiora.robot_log[-1]["body"] == {"pan": 0.0, "tilt": 0.4, "hold": True}
+
+
+def test_bluetooth_jobs_share_one_a_minute(fake_vigiora, addon_client, robot):
+    addon_client.retry.attempts = 1
+    fake_vigiora.job_seconds = 0.05
+    robot.wait_job(robot.find_keyboards(), timeout=5, poll=0.05)
+    with pytest.raises(RateLimited):
+        robot.play_melody("C4:200")
 
 
 def test_offline_robot(fake_vigiora, robot):
@@ -83,8 +112,8 @@ def test_melody_job_runs_and_finishes(fake_vigiora, robot):
     job = robot.play_melody("C4:300 E4:300")
     assert job.job_id and not job.finished
     with pytest.raises(RobotBusy) as e:
-        robot.find_keyboards()
-    assert e.value.details["job_id"] == job.job_id
+        robot.light(True)
+    assert e.value.reason == "bluetooth" and e.value.job_id == job.job_id
     done = robot.wait_job(job, timeout=5, poll=0.05)
     assert done.status == "done" and done.result["events_sent"] == 4
     assert robot.state().online

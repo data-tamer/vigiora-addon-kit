@@ -58,8 +58,11 @@ class RobotState:
     wifi_motion_score: float | None = None
     bluetooth_away: bool = False
     patrol_running: bool = False
-    #: The add-on id driving the robot now, or None.
+    #: The add-on id driving the robot now, or None, and its display name.
     driven_by: str | None = None
+    driven_by_name: str = ""
+    #: Why the robot last restarted (power_on, brownout, bluetooth_job...), when the server knows.
+    reset_reason: str = ""
     raw: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
@@ -75,7 +78,8 @@ class RobotState:
             light_on=bool(light.get("on")), camera_on=bool(cam.get("on", True)),
             wifi_motion=bool(wm.get("motion")), wifi_motion_score=wm.get("score"),
             bluetooth_away=bool(d.get("bluetooth_away")), patrol_running=bool(d.get("patrol_running")),
-            driven_by=d.get("driven_by") or None, raw=d,
+            driven_by=d.get("driven_by") or None, driven_by_name=str(d.get("driven_by_name") or ""),
+            reset_reason=str((d.get("reset") or {}).get("reason") or "") if isinstance(d.get("reset"), dict) else "", raw=d,
         )
 
 
@@ -105,10 +109,11 @@ class RobotJob:
 class Robot:
     """One robot camera assigned to the add-on. Get it with Client.robot(camera_id).
 
-    Errors (all AddonError): NotAllowed (403: no robot:control, camera not assigned, or the owner turned robot access
-    off), RobotBusy (409: moving on a route, patrolling or in a Bluetooth job; `details["job_id"]`), RobotOffline
-    (423), RobotUnsupported (409: the firmware has no such feature), BatteryLow (409), NotARobot (409),
-    RateLimited (429, retried by the client first)."""
+    Errors (all AddonError): NotAllowed (403, `.reason`: scope_missing, addon_disabled, robot_access_off,
+    not_assigned, not_a_robot...), RobotBusy (409, `.reason` bluetooth / patrol / stopped, `.job_id`,
+    `.retry_after`), RobotOffline (423), RobotUnsupported (409: the firmware has no such feature), BatteryLow (409),
+    RateLimited (429: 5 moves a second, 1 Bluetooth job a minute; retried by the client first). Stops are never
+    refused."""
 
     def __init__(self, client: "Client", camera_id: int):
         self.client = client
@@ -150,19 +155,26 @@ class Robot:
         return self._call("GET", "/patrol")
 
     def snapshot(self) -> bytes:
-        """A JPEG of what the robot sees now (the camera's snapshot, the same as for any assigned camera)."""
+        """A JPEG of what the robot sees now (GET /api/hal/frame, the same as for any assigned camera). Needs the
+        streams:read scope too."""
         return self.client.snapshot(self.camera_id)
 
     # ---- moving ---------------------------------------------------------
 
-    def move(self, *, forward: float = 0.0, turn: float = 0.0, ms: int = 400) -> dict[str, Any]:
+    def move(self, *, forward: float = 0.0, turn: float = 0.0, ms: int = 400, hold: bool = False) -> dict[str, Any]:
         """Drive for `ms` milliseconds (1 to 5000), then stop by itself. forward -1..1 (negative = backwards),
         turn -1..1 (negative = left). Both together make a curve. A move sent while another runs is dropped
-        (status "coalesced")."""
-        ms = int(ms)
-        if not 1 <= ms <= MAX_MOVE_MS:
-            raise ValueError(f"ms must be 1 to {MAX_MOVE_MS}")
-        body = {"pan": _clamp(turn), "tilt": _clamp(forward), "duration_ms": ms}
+        (status "coalesced"). hold=True keeps moving until stop() or until the call is not repeated within about
+        1.2 s (a dead-man): repeat it every ~400 ms. RobotBusy with reason "stopped" for a few seconds after
+        someone else pressed Stop."""
+        body: dict[str, Any] = {"pan": _clamp(turn), "tilt": _clamp(forward)}
+        if hold:
+            body["hold"] = True
+        else:
+            ms = int(ms)
+            if not 1 <= ms <= MAX_MOVE_MS:
+                raise ValueError(f"ms must be 1 to {MAX_MOVE_MS}")
+            body["duration_ms"] = ms
         return self._call("POST", "/ptz/actions/move", body, base=f"/api/v1/cameras/{self.camera_id}")
 
     def drive(self, forward: float = 0.5, ms: int = 400) -> dict[str, Any]:
