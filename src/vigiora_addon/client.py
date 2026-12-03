@@ -23,12 +23,13 @@ from pathlib import Path
 from typing import Any, Iterator, Mapping
 
 from .config import Settings
-from .errors import AddonError, Forbidden, NotEnrolled, NotFound, Transient, Unauthorized
+from .errors import CODE_ERRORS, AddonError, Forbidden, NotEnrolled, NotFound, RateLimited, Transient, Unauthorized
 from .events import make_event_source
 from .models import Enrolment, Event, PostedEvent, ServerConfig, StreamConfig
+from .robot import Robot, RobotWatcher
 
 log = logging.getLogger("vigiora_addon")
-USER_AGENT = "vigiora-addon-kit/0.1"
+USER_AGENT = "vigiora-addon-kit/0.3"
 
 
 @dataclass
@@ -232,6 +233,34 @@ class Client:
         """A metrics post with the add-on's uptime: the server shows the add-on as alive. Send one every 10 to 60 s."""
         self.post_metrics(uptime_sec=round(time.monotonic() - self._started, 1), extra=extra)
 
+    def snapshot(self, monitor_id: int, width: int = 640) -> bytes:
+        """One current JPEG frame of an assigned camera (GET /api/hal/frame, Vigiora Server 1.7.4 and later)."""
+        return self._request_bytes(f"/api/hal/frame?monitor_id={int(monitor_id)}&width={int(width)}")
+
+    # ---- robots ---------------------------------------------------------
+
+    def robot(self, camera_id: int) -> Robot:
+        """A Vigiora Robot assigned to this add-on. Needs `robot:control` in the manifest. See vigiora_addon.robot."""
+        return Robot(self, camera_id)
+
+    def robots(self) -> list[int]:
+        """The assigned cameras that are Vigiora Robots this add-on may control."""
+        from .errors import NotARobot, RobotOffline
+        out = []
+        for cid in self.assignments():
+            try:
+                self.robot(cid).state()
+            except (NotARobot, NotFound, Forbidden):
+                continue
+            except RobotOffline:
+                pass
+            out.append(cid)
+        return out
+
+    def watch_robots(self, camera_ids: list[int] | None = None, interval: float = 2.0) -> RobotWatcher:
+        """Iterate it for robot.* events (Wi-Fi motion started/ended, online/offline, job finished)."""
+        return RobotWatcher(self, self.robots() if camera_ids is None else camera_ids, interval)
+
     # ---- events ---------------------------------------------------------
 
     def events(self, *, source: str = "auto", poll_interval: float | None = None, tick: bool = False) -> Iterator[Event]:
@@ -246,8 +275,8 @@ class Client:
 
     # ---- http -----------------------------------------------------------
 
-    def _once(self, method: str, path: str, body: Any, auth: bool, timeout: float) -> tuple[int, Any]:
-        headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    def _once(self, method: str, path: str, body: Any, auth: bool, timeout: float, raw_ok: bool = False) -> tuple[int, Any]:
+        headers = {"User-Agent": USER_AGENT, "Accept": "image/jpeg, application/json" if raw_ok else "application/json"}
         data = None
         if body is not None:
             data = json.dumps(body).encode()
@@ -260,6 +289,8 @@ class Client:
         try:
             with urllib.request.urlopen(req, timeout=timeout, context=self._ssl) as r:  # noqa: S310 - http(s) URL from settings
                 status, raw = r.status, r.read()
+                if raw_ok and status < 400 and not (r.headers.get("Content-Type") or "").startswith("application/json"):
+                    return status, raw
         except urllib.error.HTTPError as e:
             status, raw = e.code, e.read()
         except (urllib.error.URLError, socket.timeout, ConnectionError, ssl.SSLError, OSError) as e:
@@ -269,28 +300,59 @@ class Client:
         except ValueError:
             return status, {"error": raw[:200].decode("utf-8", "replace")}
 
-    def _request(self, method: str, path: str, body: Any = None, *, auth: bool = True, timeout: float | None = None) -> dict[str, Any]:
+    def _request_bytes(self, path: str, timeout: float | None = None) -> bytes:
+        d = self._request("GET", path, timeout=timeout, raw_ok=True)
+        if not isinstance(d, (bytes, bytearray)):
+            raise AddonError(200, "the answer is not an image")
+        return bytes(d)
+
+    @staticmethod
+    def _error(status: int, d: Any) -> AddonError:
+        """Builds the exception for an error answer: the /api/hal form {"error": "msg"} or the /api/v1 envelope
+        {"error": {"code", "message", "details"}}."""
+        e = d.get("error") if isinstance(d, dict) else None
+        code, details = "", {}
+        if isinstance(e, dict):
+            code, msg, details = str(e.get("code") or ""), str(e.get("message") or e.get("code") or "error"), e.get("details") or {}
+            if isinstance(d, dict) and "retry_after" in d and "retry_after" not in details:
+                details = {**details, "retry_after": d["retry_after"]}
+        else:
+            msg = str(e or "error")
+        if code in CODE_ERRORS:
+            return CODE_ERRORS[code](status, msg, code, details)
+        if status == 401:
+            return Unauthorized(status, msg, code, details)
+        if status == 403:
+            return Forbidden(status, msg, code, details)
+        if status == 404:
+            return NotFound(status, msg, code, details)
+        if status == 429:
+            return RateLimited(status, msg, code, details)
+        if status >= 500:
+            return Transient(status, msg, code, details)
+        return AddonError(status, msg, code, details)
+
+    def _request(self, method: str, path: str, body: Any = None, *, auth: bool = True, timeout: float | None = None,
+                 raw_ok: bool = False) -> Any:
         last: AddonError | None = None
         for attempt in range(self.retry.attempts):
             try:
-                status, d = self._once(method, path, body, auth, timeout or self.timeout)
+                status, d = self._once(method, path, body, auth, timeout or self.timeout, raw_ok)
             except Transient as e:
                 last = e
             else:
                 if status < 400:
+                    if isinstance(d, (bytes, bytearray)):
+                        return d
                     return d if isinstance(d, dict) else {}
-                msg = str(d.get("error") or "error") if isinstance(d, dict) else "error"
-                if status == 401:
-                    raise Unauthorized(status, msg)
-                if status == 403:
-                    raise Forbidden(status, msg)
-                if status == 404:
-                    raise NotFound(status, msg)
-                if status != 429 and status < 500:
-                    raise AddonError(status, msg)
-                last = Transient(status, msg)
+                err = self._error(status, d)
+                if not isinstance(err, Transient):
+                    raise err
+                last = err
             if attempt + 1 < self.retry.attempts:
                 wait = self.retry.delay(attempt)
+                if isinstance(last, RateLimited):
+                    wait = max(wait, last.retry_after)
                 log.warning("%s %s failed (%s); retrying in %.1f s", method, path, last, wait)
                 if self.sleep(wait):
                     break

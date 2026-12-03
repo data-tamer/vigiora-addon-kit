@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import secrets
 import threading
 import time
@@ -23,6 +24,22 @@ from urllib.parse import parse_qs, urlsplit
 #: Services whose events may carry a "detection" on Vigiora Server 1.7.0.
 DETECTION_SERVICES = frozenset({"hal-objects", "hal-license-plate", "hal-face"})
 MAX_EVENT_BODY = 4 * 1024 * 1024
+#: A 1x1 JPEG, the fake's answer to GET /api/hal/frame.
+TINY_JPEG = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/"
+    "wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==")
+_ROBOT_PATH = re.compile(r"^/api/v1/cameras/(\d+)/(robot(?:/.*)?|ptz/actions/move)$")
+MOVE_RATE_PER_S = 5
+SCAN_RATE_PER_MIN = 1
+
+
+def _new_robot(camera_id: int) -> dict[str, Any]:
+    return {"camera_id": camera_id, "online": True, "firmware": "0.4.0", "moving": False, "low_battery": False,
+            "battery_pct": None, "light": {"on": False, "level": 60, "remaining_s": 0},
+            "camera_status": {"on": True, "paused_reason": None, "resolution": "640x480", "fps": 12},
+            "wifi_motion": {"enabled": True, "valid": True, "motion": False, "score": 60.0, "baseline": 60.0, "threshold": 108.0,
+                            "threshold_auto": True, "warming_up": False, "packets_per_s": 50, "rssi": -60},
+            "bluetooth": True, "patrol_running": False, "driven_by": None, "busy_job": None}
 
 
 def _iso(t: float | None = None) -> str:
@@ -51,6 +68,14 @@ class FakeVigiora:
         self._fail: list[tuple[int, str | None]] = []
         self._cond = threading.Condition(self._lock)
         self._next_token_id = 1
+        self._robots: dict[int, dict[str, Any]] = {}
+        #: service name (None = every add-on) -> whether the owner allowed robot:control.
+        self._robot_access: dict[str | None, bool] = {None: True}
+        self._robot_log: list[dict[str, Any]] = []
+        self._jobs: dict[str, dict[str, Any]] = {}
+        self._rate: dict[tuple[str, str], list[float]] = {}
+        #: How long a fake Bluetooth job keeps the robot away (the real one: 20-40 s).
+        self.job_seconds = 0.3
         self._httpd = ThreadingHTTPServer((host, port), self._handler())
         self._httpd.daemon_threads = True
         self._thread: threading.Thread | None = None
@@ -104,6 +129,50 @@ class FakeVigiora:
         with self._lock:
             self._cameras[camera_id] = cam
         return camera_id
+
+    def add_robot(self, camera_id: int, name: str | None = None, *, assign: bool = True, **state: Any) -> int:
+        """Adds a Vigiora Robot camera (and assigns it to every add-on unless assign=False). `state` overrides the
+        robot's fields: online, moving, low_battery, battery_pct, bluetooth (False = a build without it)..."""
+        self.add_camera(camera_id, name or f"Robot {camera_id}", body_type="robot")
+        with self._lock:
+            self._robots[camera_id] = {**_new_robot(camera_id), **state}
+            if assign:
+                cur = self._assign.get(None, [])
+                self._assign[None] = sorted(set(cur) | {camera_id})
+        return camera_id
+
+    def robot(self, camera_id: int) -> dict[str, Any]:
+        """The fake robot's live state (a copy)."""
+        with self._lock:
+            return json.loads(json.dumps(self._robots[camera_id]))
+
+    def set_robot(self, camera_id: int, **state: Any) -> None:
+        with self._cond:
+            self._robots[camera_id].update(state)
+            self._cond.notify_all()
+
+    def set_wifi_motion(self, camera_id: int, motion: bool, score: float | None = None) -> None:
+        """What a person walking past the robot does."""
+        with self._cond:
+            wm = self._robots[camera_id]["wifi_motion"]
+            wm["motion"] = bool(motion)
+            wm["score"] = score if score is not None else (180.0 if motion else 60.0)
+            self._cond.notify_all()
+
+    def allow_robot(self, allowed: bool = True, service_name: str | None = None) -> None:
+        """The owner's "Robot access" switch for an add-on (or every add-on). Off: 403 not_allowed, and the robot stops."""
+        with self._lock:
+            self._robot_access[service_name] = allowed
+            if not allowed:
+                for r in self._robots.values():
+                    r["moving"] = False
+                    r["driven_by"] = None
+
+    @property
+    def robot_log(self) -> list[dict[str, Any]]:
+        """Every robot command an add-on sent (the audit log): {service_name, camera_id, method, action, body, status}."""
+        with self._lock:
+            return list(self._robot_log)
 
     def remove_camera(self, camera_id: int) -> None:
         with self._lock:
@@ -192,10 +261,10 @@ class FakeVigiora:
             def log_message(self, *a: Any) -> None:  # quiet
                 pass
 
-            def _send(self, status: int, body: Any = None) -> None:
-                raw = b"" if body is None else json.dumps(body).encode()
+            def _send(self, status: int, body: Any = None, content_type: str = "application/json") -> None:
+                raw = body if isinstance(body, bytes) else (b"" if body is None else json.dumps(body).encode())
                 self.send_response(status)
-                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
                 self.wfile.write(raw)
@@ -217,13 +286,16 @@ class FakeVigiora:
             def do_POST(self) -> None:
                 self._dispatch()
 
+            def do_PATCH(self) -> None:
+                self._dispatch()
+
             def _dispatch(self) -> None:
                 u = urlsplit(self.path)
                 with fake._lock:
                     for i, (status, prefix) in enumerate(fake._fail):
                         if prefix is None or u.path.startswith(prefix):
                             del fake._fail[i]
-                            if self.command == "POST":
+                            if self.command in ("POST", "PATCH"):
                                 self.rfile.read(int(self.headers.get("Content-Length") or 0))
                             return self._send(status, {"error": "Internal server error" if status >= 500 else "error"})
                 try:
@@ -264,6 +336,9 @@ class FakeVigiora:
             return h._send(200, {"status": "ok"})
         if method == "POST" and path == "/api/hal/enroll":
             return self._enroll(h)
+        m = _ROBOT_PATH.match(path)
+        if m:
+            return self._robot_route(h, method, int(m.group(1)), m.group(2))
         if not path.startswith("/api/hal/"):
             return h._send(404, {"error": "Not found"})
         t = self._auth(h)
@@ -295,6 +370,14 @@ class FakeVigiora:
             with self._lock:
                 cam = self._cameras.get(mid)
             return h._send(200, dict(cam)) if cam else h._send(404, {"error": "Monitor not found"})
+        if method == "GET" and name == "frame":
+            try:
+                mid = int((q.get("monitor_id") or [""])[0])
+            except ValueError:
+                return h._send(400, {"error": "monitor_id required"})
+            if mid not in self._assigned(t):
+                return h._send(403, {"error": "Token not assigned to this monitor"})
+            return h._send(200, TINY_JPEG, "image/jpeg")
         if method == "POST" and name == "events":
             return self._post_event(h, t)
         if method == "POST" and name == "metrics":
@@ -348,3 +431,153 @@ class FakeVigiora:
         if rec["detection_id"]:
             out["detection_id"] = rec["detection_id"]
         h._send(200, out)
+
+    # ---- robots (API v1 routes, add-on token with robot:control) ---------------------------------
+
+    def _v1_error(self, h: Any, status: int, code: str, msg: str, **details: Any) -> None:
+        h._send(status, {"error": {"code": code, "message": msg, "details": details}})
+
+    def _rate_ok(self, service: str, kind: str, per: float, limit: int) -> float:
+        """0 when allowed, else the seconds to wait."""
+        now = time.monotonic()
+        with self._lock:
+            q = [x for x in self._rate.get((service, kind), []) if now - x < per]
+            if len(q) >= limit:
+                self._rate[(service, kind)] = q
+                return round(per - (now - q[0]), 2) or 0.01
+            q.append(now)
+            self._rate[(service, kind)] = q
+        return 0
+
+    def _finish_jobs(self) -> None:
+        now = time.monotonic()
+        with self._cond:
+            for j in self._jobs.values():
+                if j["status"] != "done" and now >= j["_done_at"]:
+                    j["status"], j["finished_at"] = "done", _iso()
+                    r = self._robots.get(j["_camera"])
+                    if r is not None and r.get("busy_job") == j["job_id"]:
+                        r["busy_job"], r["online"] = None, True
+                    self._cond.notify_all()
+
+    def _robot_route(self, h: Any, method: str, cid: int, action: str) -> None:
+        t = self._auth(h)
+        if t is None:
+            return
+        body: Any = h._json() if method in ("POST", "PATCH") else None
+        if not isinstance(body, dict):
+            body = {}
+        self._finish_jobs()
+        svc = t["service_name"]
+        with self._lock:
+            allowed = self._robot_access.get(svc, self._robot_access.get(None, True))
+            r = self._robots.get(cid)
+            cam = self._cameras.get(cid)
+        log = {"service_name": svc, "camera_id": cid, "method": method, "action": action, "body": body}
+
+        def done(status: int, out: Any = None, code: str = "", msg: str = "", **details: Any) -> None:
+            with self._cond:
+                self._robot_log.append({**log, "status": status})
+                self._cond.notify_all()
+            if status >= 400:
+                return self._v1_error(h, status, code, msg, **details)
+            h._send(status, out)
+
+        if cam is None:
+            return done(404, code="not_found", msg="camera not found")
+        if not allowed or cid not in self._assigned(t):
+            return done(403, code="not_allowed", msg="this add-on may not control this robot")
+        if r is None:
+            return done(409, code="not_a_robot", msg="this camera is not a robot")
+        if action == "robot/actions/stop" and method == "POST":
+            with self._lock:
+                r["moving"], r["driven_by"] = False, None
+            return done(200, {"status": "stopped"})
+        if action == "robot" and method == "GET" and (r["online"] or r["busy_job"]):
+            return done(200, {k: v for k, v in r.items() if k not in ("bluetooth", "busy_job")}
+                        | {"bluetooth_away": r["busy_job"] is not None})
+        if not action.startswith(("robot/jobs/", "robot/bluetooth")):
+            if r["busy_job"]:
+                return done(409, code="robot_busy", msg="the robot is away in a Bluetooth job", job_id=r["busy_job"])
+            if not r["online"]:
+                return done(423, code="robot_offline", msg="the robot is offline")
+        if action == "ptz/actions/move" and method == "POST":
+            wait = self._rate_ok(svc, "move", 1.0, MOVE_RATE_PER_S)
+            if wait:
+                return done(429, code="rate_limited", msg="too many moves", retry_after=wait)
+            if r["patrol_running"]:
+                return done(409, code="robot_busy", msg="the robot is patrolling")
+            ms = body.get("duration_ms", 400)
+            if not isinstance(ms, int) or not 1 <= ms <= 5000:
+                return done(400, code="validation_error", msg="duration_ms must be 1 to 5000", field="duration_ms")
+            with self._lock:
+                r["driven_by"] = svc
+            return done(200, {"status": "moved"})
+        if action == "robot/light":
+            return done(200, dict(r["light"]))
+        if action == "robot/actions/light" and method == "POST":
+            with self._lock:
+                r["light"] = {"on": bool(body.get("on")), "level": int(body.get("level") or r["light"]["level"]),
+                              "remaining_s": int(body.get("ttl_s") or 0) if body.get("on") else 0}
+            return done(200, dict(r["light"]))
+        if action == "robot/wifi-motion" and method == "GET":
+            return done(200, dict(r["wifi_motion"]))
+        if action == "robot/wifi-motion" and method == "PATCH":
+            with self._lock:
+                if "enabled" in body:
+                    r["wifi_motion"]["enabled"] = bool(body["enabled"])
+                if "threshold" in body:
+                    r["wifi_motion"]["threshold_auto"] = not body["threshold"]
+            return done(200, dict(r["wifi_motion"]))
+        if action == "robot/actions/camera" and method == "POST":
+            with self._lock:
+                on = bool(body.get("on"))
+                r["camera_status"] = {**r["camera_status"], "on": on, "paused_reason": None if on else "user"}
+            return done(200, dict(r["camera_status"]))
+        if action == "robot/actions/sense" and method == "POST":
+            return done(200, {"taken_at": _iso(), "seconds": int(body.get("seconds") or 5), "took_ms": 10,
+                              "result": {"wifi": [{"ssid": "FAKE_NET", "rssi": -60, "channel": 6}], "csi": dict(r["wifi_motion"])}})
+        if action == "robot/bluetooth" and method == "GET":
+            return done(200, {"low_battery": r["low_battery"], "available": r["bluetooth"], "keyboard": None,
+                              "away": None, "melodies": ["ode-to-joy", "twinkle"], "restart": None})
+        if action in ("robot/actions/bluetooth-scan", "robot/actions/find-keyboards", "robot/actions/play-melody") and method == "POST":
+            if not r["bluetooth"]:
+                return done(409, code="ble_unsupported", msg="this robot has no Bluetooth")
+            if r["low_battery"]:
+                return done(409, code="battery_low", msg="charge the robot first")
+            if r["busy_job"] or r["patrol_running"]:
+                return done(409, code="robot_busy", msg="the robot is busy", job_id=r["busy_job"])
+            if action != "robot/actions/play-melody":
+                wait = self._rate_ok(svc, "scan", 60.0, SCAN_RATE_PER_MIN)
+                if wait:
+                    return done(429, code="rate_limited", msg="one Bluetooth scan a minute", retry_after=wait)
+            elif not body.get("melody") and not body.get("notes"):
+                return done(400, code="validation_error", msg="melody or notes required", field="melody")
+            kind = action.rsplit("/", 1)[1].replace("-", "_")
+            jid = f"job-{len(self._jobs) + 1}"
+            result = {"bluetooth-scan": {"devices": [{"address": "aa:bb:cc:dd:ee:ff", "name": "FP-10", "rssi": -70}]},
+                      "find-keyboards": {"keyboards": [{"address": "aa:bb:cc:dd:ee:ff", "name": "FP-10", "rssi": -70}]},
+                      "play-melody": {"events_sent": 2 * len(str(body.get("melody", "")).split()) or 2 * len(body.get("notes") or []),
+                                      "encrypted": True}}[action.rsplit("/", 1)[1]]
+            with self._lock:
+                self._jobs[jid] = {"job_id": jid, "kind": kind, "status": "running", "ready_after_s": 1, "started_at": _iso(),
+                                   "finished_at": None, "result": result, "error": "",
+                                   "_done_at": time.monotonic() + self.job_seconds, "_camera": cid}
+                r["busy_job"], r["online"] = jid, False
+            return done(202, {"job_id": jid, "ready_after_s": 1})
+        if action.startswith("robot/jobs/") and method == "GET":
+            j = self._jobs.get(action[len("robot/jobs/"):])
+            if j is None:
+                return done(404, code="not_found", msg="job not found")
+            return done(200, {k: v for k, v in j.items() if not k.startswith("_")})
+        if action == "robot/patrol" and method == "GET":
+            return done(200, {"camera_id": cid, "running": r["patrol_running"]})
+        if action == "robot/patrol/actions/start" and method == "POST":
+            with self._lock:
+                r["patrol_running"] = True
+            return done(200, {"camera_id": cid, "running": True, "minutes": int(body.get("minutes") or 2), "goal": body.get("goal", "")})
+        if action == "robot/patrol/actions/stop" and method == "POST":
+            with self._lock:
+                r["patrol_running"] = False
+            return done(200, {"camera_id": cid, "running": False})
+        return done(404, code="not_found", msg="Not found")

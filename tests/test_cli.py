@@ -142,7 +142,7 @@ def test_run_fake_prints_an_environment_that_works(tmp_path):
 def test_version_flag(capsys):
     with pytest.raises(SystemExit) as e:
         main(["--version"])
-    assert e.value.code == 0 and "vigiora-addon-kit 0.2.0" in capsys.readouterr().out
+    assert e.value.code == 0 and "vigiora-addon-kit 0.3.0" in capsys.readouterr().out
 
 
 @pytest.mark.skipif(not TEMPLATE_REPO.is_dir(), reason="the template repository is not next to this one")

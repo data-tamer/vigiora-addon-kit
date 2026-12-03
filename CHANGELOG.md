@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0 (2026-12-03)
+
+Add-ons can control a Vigiora Robot through Vigiora (Vigiora Server API 1.135.0). See docs/robot.md.
+
+- `Client.robot(camera_id) -> Robot`: `state()`, `move()`/`drive()`/`turn()`, `stop()`, `light()`, `camera()`, `wifi_motion()`, `set_wifi_motion()`, `sense()`, `patrol()`/`stop_patrol()`, `bluetooth()`, `bluetooth_scan()`, `find_keyboards()`, `play_melody()`, `job()`, `wait_job()`, `snapshot()`. `Client.robots()` lists the assigned robots, `Client.watch_robots()` yields `robot.wifi_motion.started/ended`, `robot.online/offline` and `robot.job.finished` by polling.
+- `Client.snapshot(camera_id)`: a JPEG frame of an assigned camera (`GET /api/hal/frame`).
+- Errors read the `/api/v1` envelope (`.code`, `.details`) and map robot codes to `NotAllowed`, `RobotBusy`, `RobotOffline`, `RobotUnsupported`, `BatteryLow`, `NotARobot`; 429 is `RateLimited` and the retry waits `retry_after`.
+- Manifest: the `robot:control` scope (full robot access; the owner allows it at install).
+- `FakeVigiora`: robots (`add_robot`, `set_robot`, `set_wifi_motion`, `allow_robot`, `robot_log`, `job_seconds`), the v1 robot routes with their errors and rate limits, `GET /api/hal/frame`, PATCH. `vigiora-addon run-fake --robots N --motion-every S`.
+
 ## 0.2.0 (2026-11-22)
 
 The compose checks are now an allow-list, the same as the server's and the cloud's (format 2 of the rules, with the fourth review round), and a build add-on's Dockerfile is checked too. An add-on that passed 0.1.0 may now be refused.

@@ -96,18 +96,33 @@ def cmd_run_fake(args: argparse.Namespace) -> int:
 
     data_dir = args.data_dir or tempfile.mkdtemp(prefix="vigiora-addon-data-")
     fake = FakeVigiora(enroll_key=args.key, port=args.port, cameras=args.cameras)
+    robots = [fake.add_robot(args.cameras + i) for i in range(1, args.robots + 1)]
     fake.start()
     env = fake.env(data_dir=data_dir, service_name=args.service)
     env.pop("VIGIORA_ADDON_POLL_SEC", None)
     print(f"Fake Vigiora server at {fake.url} with {args.cameras} camera(s), all assigned to every add-on.")
+    if robots:
+        print(f"Robot camera(s) {robots}, assigned too, robot access allowed."
+              + (f" Wi-Fi motion turns on and off every {args.motion_every:g} s." if args.motion_every else ""))
     print("Point your add-on at it:\n")
     for k, v in env.items():
         print(f"export {k}={v}")
     print("\nThe same, with the names today's Vigiora Server gives its runners: VIGIORA_URL, HAL_ENROLL_KEY, HAL_DATA_DIR.")
     print("Press Ctrl-C to stop. What the add-on posts is printed below.\n", flush=True)
-    seen_e = seen_m = 0
+    seen_e = seen_m = seen_r = 0
+    next_flip, motion = time.monotonic() + (args.motion_every or 0), False
     try:
         while True:
+            if robots and args.motion_every and time.monotonic() >= next_flip:
+                motion = not motion
+                for rid in robots:
+                    fake.set_wifi_motion(rid, motion)
+                print(f"robot   Wi-Fi motion {'started' if motion else 'ended'} (simulated)", flush=True)
+                next_flip = time.monotonic() + args.motion_every
+            for c in fake.robot_log[seen_r:]:
+                if c["method"] != "GET":
+                    print(f"robot   {c['service_name']}  camera={c['camera_id']}  {c['action']}  {json.dumps(c['body'])}  -> {c['status']}", flush=True)
+            seen_r = len(fake.robot_log)
             ev, me = fake.events, fake.metrics
             for e in ev[seen_e:]:
                 print(f"event   {e['service_name']}  camera={e['body'].get('monitor_id')}  label={e['body']['label']!r}  payload={json.dumps(e['body'].get('payload'))}", flush=True)
@@ -177,6 +192,8 @@ def main(argv: list[str] | None = None) -> int:
     v.set_defaults(fn=cmd_validate)
     r = sub.add_parser("run-fake", help="start a fake Vigiora server and print the environment for your add-on")
     r.add_argument("--cameras", type=int, default=2)
+    r.add_argument("--robots", type=int, default=0, help="also add this many Vigiora Robot cameras (ids after the cameras)")
+    r.add_argument("--motion-every", type=float, default=0, help="simulate Wi-Fi motion on the robots, on and off every N seconds")
     r.add_argument("--port", type=int, default=0, help="default: a free port")
     r.add_argument("--key", default="fake-enroll-key", help="the enrolment key the fake server accepts")
     r.add_argument("--service", default="", help="service name to put in the printed environment")

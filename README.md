@@ -98,8 +98,12 @@ Client.from_env(service_name="", env=None, **kw)   # env defaults to os.environ
 | `stop()` / `close()` | Ends `events()` and wakes any `sleep()`. Also called when a `with` block ends. |
 | `sleep(seconds) -> bool` | Sleeps, but wakes when stopped. True if stopping. |
 | `install_signal_handlers()` | SIGTERM and SIGINT call `stop()`. Call from the main thread. |
+| `snapshot(camera_id, width=640) -> bytes` | A current JPEG frame of an assigned camera. |
+| `robot(camera_id) -> Robot` | A Vigiora Robot: state, drive, stop, light, camera, Wi-Fi movement, room scan, patrol, Bluetooth jobs. Needs `robot:control`. See [docs/robot.md](docs/robot.md). |
+| `robots() -> list[int]` | The assigned cameras that are robots this add-on may control. |
+| `watch_robots(camera_ids=None, interval=2.0)` | An iterator of `robot.*` events (Wi-Fi movement, online/offline, job finished). |
 
-Failed calls are retried (no connection, timeout, 429, 5xx) with exponential backoff and jitter, 5 attempts by default (`RetryPolicy(attempts, base_sec, cap_sec, jitter)`). A retried POST can arrive twice if the first answer was lost. Errors, all subclasses of `AddonError` (which has `.status`): `Unauthorized` (401), `Forbidden` (403), `NotFound` (404), `Transient` (retries ran out), `NotEnrolled` (no token and no key).
+Failed calls are retried (no connection, timeout, 429, 5xx) with exponential backoff and jitter, 5 attempts by default (`RetryPolicy(attempts, base_sec, cap_sec, jitter)`). A retried POST can arrive twice if the first answer was lost. Errors, all subclasses of `AddonError` (which has `.status`, and `.code` and `.details` for `/api/v1` answers): `Unauthorized` (401), `Forbidden` (403), `NotFound` (404), `Transient` (retries ran out; `RateLimited` for 429), `NotEnrolled` (no token and no key). Robot calls add `NotAllowed`, `RobotBusy`, `RobotOffline`, `RobotUnsupported`, `BatteryLow` and `NotARobot` ([docs/robot.md](docs/robot.md#errors)).
 
 ### `Event`
 
@@ -125,6 +129,7 @@ with FakeVigiora(cameras=2) as fake:       # 127.0.0.1, free port
     fake.set_desired_state("stopped"); fake.request_restart(); fake.revoke_all_tokens()
     fake.fail_next(2, 503, "/api/hal/events")      # make the next calls fail
     fake.wait_for_events(3); fake.events; fake.metrics; fake.requests
+    fake.add_robot(7); fake.set_wifi_motion(7, True); fake.allow_robot(False); fake.robot_log   # docs/robot.md
 ```
 
 With the kit installed, pytest finds these fixtures by itself: `fake_vigiora` (a running server with two cameras), `addon_env` (the environment, also set with `monkeypatch`), `addon_client` (a client enrolled as `test-addon`).

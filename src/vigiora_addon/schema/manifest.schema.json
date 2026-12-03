@@ -303,7 +303,8 @@
               "recordings:read",
               "faces:read",
               "iot:read",
-              "iot:write"
+              "iot:write",
+              "robot:control"
             ]
           },
           "uniqueItems": true

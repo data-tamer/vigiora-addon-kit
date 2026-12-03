@@ -22,6 +22,8 @@ BLOBS = {h: base64.b64decode(b) for h, b in CORPUS["blobs"].items()}
 
 def norm(pair):
     path, msg = pair
+    # robot:control (kit 0.3.0) is ahead of the recorded cloud validator: see MIRRORS.md, known differences.
+    msg = msg.replace("iot:write, robot:control.", "iot:write.")
     if "is not valid YAML" in msg:
         msg = msg.split(" (line")[0].split(":")[0]  # the parser's own wording differs between libraries
     return [path, msg]

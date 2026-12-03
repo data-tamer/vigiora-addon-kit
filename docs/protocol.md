@@ -15,6 +15,8 @@ Everything is JSON over HTTP. Errors are `{"error": "message"}`. An add-on first
 | `post_event(...)` | `POST /api/hal/events` `{label, monitor_id?, payload?, detection?}` | At most 4 MB. `detection` only for Vigiora's own detection services. A `monitor_id` that does not exist is stored as none. |
 | `post_metrics(...)`, `heartbeat()` | `POST /api/hal/metrics` | All fields optional. |
 
+Robot calls (`Client.robot()`, kit 0.3.0) use the server's `/api/v1/cameras/{id}/robot/...` routes with the same add-on token, for robots assigned to the add-on when its manifest has `robot:control` (Vigiora Server API 1.135.0). Their errors are the v1 envelope `{"error": {"code", "message", "details"}}`. See robot.md.
+
 401 on any call after enrolment means the token is unknown or revoked. Do not retry in a loop.
 
 ## Why the paths say "hal"

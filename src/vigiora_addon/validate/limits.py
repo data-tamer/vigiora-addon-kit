@@ -29,7 +29,7 @@ DEVICES = ("usb", "zigbee", "bluetooth", "serial", "microphone", "speaker")
 NETWORKS = ("none", "outbound", "host")
 SCOPES = (
     "cameras:read", "streams:read", "events:write", "alerts:write",
-    "recordings:read", "faces:read", "iot:read", "iot:write",
+    "recordings:read", "faces:read", "iot:read", "iot:write", "robot:control",
 )
 PRICE_MODELS = ("free", "per_camera_month", "per_server_month", "one_off")
 SETTING_TYPES = ("text", "number", "switch", "choice", "list", "secret")

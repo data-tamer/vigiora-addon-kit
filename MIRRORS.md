@@ -43,6 +43,8 @@ Then update the commit above.
 - **ONBUILD in base images is not part of the shared cases.** The cloud's review reads each base image's config from its registry; the server asks its Docker. This kit does it with the local Docker when there is one (`docker image inspect`, the platform of this machine; `--pull-bases` allows pulling), because `docker buildx imagetools inspect --raw` lists the platforms of an image but cannot read a config blob. Without Docker `vigiora-addon validate` prints "not checked here: base images' ONBUILD".
 - **Web addresses.** The cloud checks `author.url` and `homepage` with the browser URL parser. The port uses a stricter-or-equal check (https scheme, a host, no spaces, no user name or password, at most 300 characters).
 
+- **The `robot:control` scope (kit 0.3.0).** Vigiora Server adds it for add-ons that control a Vigiora Robot (API 1.135.0). The kit accepts it before the recorded cloud validator does, so the parity test removes it from the "Use one of" list of scopes before comparing. Record the corpus again once the cloud has it, and drop that line.
+
 ## Not mirrored
 
 - Rules 3 and 4 of the spec (the id belongs to your account, the version is higher than your last approved one) need the registry. `vigiora-addon validate` says so.
