@@ -72,7 +72,7 @@ from it, with the same names, and your code will not change.
 
 | Method | Route | Notes |
 |---|---|---|
-| `state() -> RobotState` | `GET /robot` | `online`, `firmware`, `moving`, `low_battery`, `battery_pct` (None unless the firmware reports it), `light_on`, `camera_on`, `wifi_motion`, `wifi_motion_score`, `bluetooth_away`, `patrol_running`, `driven_by`, `driven_by_name`, `reset_reason`, `raw` |
+| `state() -> RobotState` | `GET /robot` | `online`, `firmware`, `moving`, `low_battery`, `battery_pct` (None unless the firmware reports it), `light_on`, `camera_on`, `wifi_motion`, `wifi_motion_score`, `bluetooth_away`, `patrol_running`, `driven_by`, `driven_by_name`, `reset_reason`, `body` (size and camera position: `width_mm`, `length_mm`, `height_mm`, `camera_height_mm`, `camera_ahead_mm`, `camera_hfov_deg`, `measured`; None before robot firmware 0.5.0), `raw` |
 | `move(forward=, turn=, ms=, hold=False)` | `POST /ptz/actions/move` | -1..1 each; `ms` 1 to 5000, then it stops by itself. A move sent while one runs is dropped (`coalesced`). `hold=True`: keeps moving until `stop()` or until the call is not repeated within ~1.2 s; repeat it every ~400 ms. |
 | `drive(forward, ms)`, `turn(amount, ms)` | same | shortcuts |
 | `stop()` | `POST /robot/actions/stop` | stops the wheels and a route; always allowed |

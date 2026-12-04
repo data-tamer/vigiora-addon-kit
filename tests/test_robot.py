@@ -158,3 +158,11 @@ def test_manifest_accepts_robot_control():
     m = {"permissions": {"scopes": ["robot:control"]}}
     probs = validate_manifest_object(m)
     assert not any("robot:control" in str(p) for p in probs)
+
+
+def test_robot_state_body():
+    from vigiora_addon.robot import RobotState
+    b = {"model": "Vigiora Robot 01", "width_mm": 155, "camera_height_mm": 82, "measured": False}
+    assert RobotState.from_json(1, {"online": True, "body": b}).body == b
+    assert RobotState.from_json(1, {"online": True}).body is None
+    assert RobotState.from_json(1, {"online": True, "body": "x"}).body is None

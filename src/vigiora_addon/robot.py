@@ -63,6 +63,10 @@ class RobotState:
     driven_by_name: str = ""
     #: Why the robot last restarted (power_on, brownout, bluetooth_job...), when the server knows.
     reset_reason: str = ""
+    #: The robot's size and camera position (firmware 0.5.0+), or None: model, width_mm, length_mm, height_mm,
+    #: camera_height_mm, camera_ahead_mm, camera_hfov_deg (millimetres, degrees) and measured (False while the
+    #: numbers are factory estimates). Use it to know what fits, what it can pass under and how far things are.
+    body: dict[str, Any] | None = None
     raw: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
@@ -79,7 +83,8 @@ class RobotState:
             wifi_motion=bool(wm.get("motion")), wifi_motion_score=wm.get("score"),
             bluetooth_away=bool(d.get("bluetooth_away")), patrol_running=bool(d.get("patrol_running")),
             driven_by=d.get("driven_by") or None, driven_by_name=str(d.get("driven_by_name") or ""),
-            reset_reason=str((d.get("reset") or {}).get("reason") or "") if isinstance(d.get("reset"), dict) else "", raw=d,
+            reset_reason=str((d.get("reset") or {}).get("reason") or "") if isinstance(d.get("reset"), dict) else "",
+            body=dict(d["body"]) if isinstance(d.get("body"), dict) else None, raw=d,
         )
 
 
