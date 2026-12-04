@@ -71,6 +71,11 @@ def main():
         except Unauthorized as e:
             log.error("enrolment refused: %s. Check the enrolment key.", e)
             return 2
+    # Start-up progress: Vigiora's card shows the stage and the time left until ready(). An add-on with models
+    # reports their download with vigiora_addon.progress.download_model(client.report_progress, "org/model"),
+    # and calls client.failed("why") if it cannot start (the card shows it with a Retry button).
+    client.progress("starting")
+    client.ready()
     return run(client, float(os.environ.get("HELLO_INTERVAL_SEC", "30")))
 
 

@@ -30,3 +30,28 @@ The server grew this protocol for its own vision modules ("HAL"). Add-ons use it
 ## Planned, not available
 
 A server-sent event stream for add-ons, delivering the events an add-on lists in its manifest (such as `motion.started` or `camera.updated`) at once and without polling. The server does not have it, and its address and format are not decided. `events(source="stream")` raises `NotImplementedError` until then.
+
+## Start-up progress (`extra.progress`)
+
+Until it is ready, an add-on tells Vigiora what it is doing in the heartbeat (`POST /api/hal/metrics`), every 2 to
+5 s, so the add-on's card can show the stage, a bar and the time left:
+
+```json
+{"extra": {"progress": {"stage": "downloading_model", "detail": "Depth Anything V2 Small",
+                        "done": 1288490188, "total": 4724464025, "unit": "bytes", "eta_s": 180,
+                        "ready": false}}}
+```
+
+- `stage`: `pulling` (sent by Vigiora itself while the image downloads), `downloading_model`, `loading_model`,
+  `warming_up`, `starting`. An unknown code is shown as "starting".
+- `detail`: optional, up to 80 characters, shown as is (a model or file name).
+- `done`, `total`, `unit`: optional; `unit` is `bytes` (raw bytes, Vigiora formats them), `items` or `percent`.
+- `eta_s`: optional, seconds left. Without it, Vigiora estimates from how `done` changes.
+- `ready`: `true` once the add-on works; the card then shows it as running.
+- `error`: optional; the start failed. The card shows it with Retry at once.
+
+An add-on that never sends `progress` counts as running from its first heartbeat. With no change in `done`, `stage`
+or `ready` for several minutes, Vigiora shows the start as failed.
+
+With the kit: `client.progress(...)`, `client.ready()`, `client.failed("not enough GPU memory")`, and
+`vigiora_addon.progress.download_model(client.report_progress, "org/model")` for a Hugging Face model.

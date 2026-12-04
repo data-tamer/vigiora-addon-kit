@@ -63,6 +63,8 @@ class Client:
         self.token_id: int | None = None
         self.stopping = threading.Event()
         self._started = time.monotonic()
+        self._progress: dict[str, Any] | None = None   # last start-up progress (sent with every heartbeat)
+        self._last_progress_post = 0.0
         self._ssl = None if settings.verify_tls else ssl._create_unverified_context()  # noqa: SLF001 - opt-in for self-signed LAN servers
 
     @classmethod
@@ -230,8 +232,54 @@ class Client:
         self._request("POST", "/api/hal/metrics", body)
 
     def heartbeat(self, extra: Any = None) -> None:
-        """A metrics post with the add-on's uptime: the server shows the add-on as alive. Send one every 10 to 60 s."""
+        """A metrics post with the add-on's uptime: the server shows the add-on as alive. Send one every 10 to 60 s.
+
+        The last start-up progress (progress(), ready(), failed()) goes with it as extra.progress."""
+        if self._progress is not None:
+            if extra is None:
+                extra = {}
+            if isinstance(extra, dict):
+                extra = {**extra, "progress": self._progress}
         self.post_metrics(uptime_sec=round(time.monotonic() - self._started, 1), extra=extra)
+
+    # ---- start-up progress (shown on the add-on's card, with the time left) ---------------------------------
+
+    def progress(self, stage: str, done: float | None = None, total: float | None = None, unit: str = "bytes",
+                 eta_s: float | None = None, detail: str | None = None, *, force: bool = False) -> None:
+        """Tell Vigiora what the add-on is doing before it is ready. stage: downloading_model, loading_model,
+        warming_up or starting (see vigiora_addon.progress). Posts at most every 3 s unless the stage changes or
+        force is set; a post that fails is logged, never raised (progress must not stop the start)."""
+        from . import progress as _p
+        p = _p.build(stage, done=done, total=total, unit=unit, eta_s=eta_s, detail=detail)
+        self._set_progress(p, force=force)
+
+    def ready(self) -> None:
+        """The add-on works: the card switches to running."""
+        stage = (self._progress or {}).get("stage", "starting")
+        self._set_progress({"stage": stage, "ready": True}, force=True)
+
+    def failed(self, message: str) -> None:
+        """The start failed: the card shows the message with a Retry button at once."""
+        from . import progress as _p
+        stage = (self._progress or {}).get("stage", "starting")
+        self._set_progress(_p.build(stage, error=message or "failed"), force=True)
+
+    def report_progress(self, p: dict[str, Any]) -> None:
+        """For helpers (vigiora_addon.progress.track_folder / download_model): a ready-made progress object."""
+        self._set_progress(p)
+
+    def _set_progress(self, p: dict[str, Any], force: bool = False) -> None:
+        from .progress import NOT_READY_EVERY_S
+        changed = self._progress is None or self._progress.get("stage") != p.get("stage")
+        self._progress = p
+        now = time.monotonic()
+        if not (force or changed or now - self._last_progress_post >= NOT_READY_EVERY_S * 0.9):
+            return
+        self._last_progress_post = now
+        try:
+            self.heartbeat()
+        except AddonError as e:
+            log.warning("progress not posted: %s", e)
 
     def snapshot(self, monitor_id: int, width: int = 640) -> bytes:
         """One current JPEG frame of an assigned camera (GET /api/hal/frame, Vigiora Server 1.7.4 and later)."""
