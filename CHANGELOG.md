@@ -8,6 +8,7 @@ Add-ons can control a Vigiora Robot through Vigiora (Vigiora Server 1.15.0, API 
 - `Client.snapshot(camera_id)`: a JPEG frame of an assigned camera (`GET /api/hal/frame`).
 - Errors read the `/api/v1` envelope (`.code`, `.details`) and map robot codes to `NotAllowed`, `RobotBusy`, `RobotOffline`, `RobotUnsupported`, `BatteryLow`, `NotARobot`; 429 is `RateLimited` and the retry waits `retry_after`.
 - Manifest: the `robot:control` scope (full robot access; the owner allows it at install).
+- `Robot.snapshot(width=640)`: a smaller picture is quicker (driving several looks a second).
 - `RobotState.body`: the robot's size and camera position (robot firmware 0.5.0+, passed through by the server; None otherwise).
 - `NotAllowed.reason`, `RobotBusy.reason`/`.job_id`/`.retry_after` (Stop by someone else wins for 3 s), `move(hold=True)`, `RobotState.driven_by_name` and `.reset_reason`.
 - `FakeVigiora`: robots (`add_robot`, `set_robot`, `set_wifi_motion`, `allow_robot`, `press_stop`, `robot_log`, `job_seconds`), the v1 robot routes with the server's errors (403 reasons, 409 reasons, 423, 429 with one Bluetooth job a minute shared), every other v1 route 403 `not_robot_route`, `GET /api/hal/frame`, PATCH. `vigiora-addon run-fake --robots N --motion-every S`.

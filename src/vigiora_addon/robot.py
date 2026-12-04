@@ -159,10 +159,10 @@ class Robot:
     def patrol_state(self) -> dict[str, Any]:
         return self._call("GET", "/patrol")
 
-    def snapshot(self) -> bytes:
+    def snapshot(self, width: int = 640) -> bytes:
         """A JPEG of what the robot sees now (GET /api/hal/frame, the same as for any assigned camera). Needs the
-        streams:read scope too."""
-        return self.client.snapshot(self.camera_id)
+        streams:read scope too. A smaller width (e.g. 320) is quicker: good for driving several looks a second."""
+        return self.client.snapshot(self.camera_id, width=width)
 
     # ---- moving ---------------------------------------------------------
 
