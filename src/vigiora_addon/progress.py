@@ -134,13 +134,28 @@ def hf_repo_bytes(repo_id: str, revision: str | None = None) -> int:
     return sum(int(getattr(s, "size", 0) or 0) for s in (info.siblings or []))
 
 
+_DOWNLOAD_SCRIPT = """
+import json, sys
+from huggingface_hub import snapshot_download
+repo, rev, cache, pats = sys.argv[1], sys.argv[2] or None, sys.argv[3] or None, json.loads(sys.argv[4])
+print(snapshot_download(repo, revision=rev, cache_dir=cache, allow_patterns=pats), flush=True)
+"""
+STALL_S = 60.0          # no new bytes for this long: the download is stuck (seen with hf-xet), cancel and retry
+ATTEMPTS = 3
+
+
 def download_model(report: Callable[[dict[str, Any]], None], repo_id: str, *, detail: str | None = None,
                    cache_dir: str | os.PathLike | None = None, revision: str | None = None,
-                   allow_patterns: list[str] | None = None) -> str:
+                   allow_patterns: list[str] | None = None, stall_s: float = STALL_S, attempts: int = ATTEMPTS,
+                   every_s: float = NOT_READY_EVERY_S) -> str:
     """Download a Hugging Face model, reporting bytes and the time left. Returns the local folder.
 
-    Needs huggingface_hub (it comes with transformers). Already downloaded: returns at once."""
-    from huggingface_hub import snapshot_download
+    The download runs in a child process, so a stuck one can be stopped: with no new bytes for `stall_s` it is
+    cancelled and tried again, the retries without hf-xet (plain HTTP), and the card says so. Needs
+    huggingface_hub (it comes with transformers). Already downloaded: returns at once."""
+    import json
+    import subprocess
+    import sys
     from huggingface_hub.constants import HF_HUB_CACHE
     cache = Path(cache_dir or HF_HUB_CACHE)
     folder = cache / ("models--" + repo_id.replace("/", "--"))
@@ -149,8 +164,39 @@ def download_model(report: Callable[[dict[str, Any]], None], repo_id: str, *, de
     except Exception:  # noqa: BLE001 - offline or private: download without a total
         total = 0
     label = detail or repo_id.split("/")[-1]
-    if total:
-        with track_folder(report, folder, total, detail=label):
-            return snapshot_download(repo_id, revision=revision, cache_dir=cache_dir, allow_patterns=allow_patterns)
-    report(build("downloading_model", detail=label))
-    return snapshot_download(repo_id, revision=revision, cache_dir=cache_dir, allow_patterns=allow_patterns)
+    eta = Eta()
+    last_err = ""
+    for attempt in range(max(1, attempts)):
+        env = dict(os.environ)
+        if attempt > 0:
+            env["HF_HUB_DISABLE_XET"] = "1"
+        note = label if attempt == 0 else f"{label} (retry {attempt}, the download had stalled)"[:DETAIL_MAX]
+        report(build("downloading_model", detail=note))          # the card shows each attempt at once
+        proc = subprocess.Popen([sys.executable, "-c", _DOWNLOAD_SCRIPT, repo_id, revision or "",
+                                 str(cache_dir or ""), json.dumps(allow_patterns)],
+                                env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        seen, since = -1, time.monotonic()
+        while True:
+            try:
+                out, err = proc.communicate(timeout=every_s)
+                break
+            except subprocess.TimeoutExpired:
+                pass
+            done = folder_bytes(folder) if folder.exists() else 0
+            if done != seen:
+                seen, since = done, time.monotonic()
+            if total:
+                report(build("downloading_model", done=min(done, total), total=total, unit="bytes",
+                             eta_s=eta.update(min(done, total), total), detail=note))
+            else:
+                report(build("downloading_model", detail=note))
+            if time.monotonic() - since > stall_s:
+                proc.kill()
+                proc.communicate()
+                out, err = "", f"no new bytes for {int(stall_s)} s"
+                break
+        if proc.returncode == 0 and out.strip():
+            return out.strip().splitlines()[-1]
+        last_err = (err or "").strip().splitlines()[-1:] or ["failed"]
+        last_err = last_err[0][:150]
+    raise RuntimeError(f"could not download {label}: {last_err}")

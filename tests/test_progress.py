@@ -56,3 +56,43 @@ def test_heartbeat_without_progress_is_unchanged(fake_vigiora, make_client):
     c.ensure_enrolled()
     c.heartbeat()
     assert "extra" not in fake_vigiora.metrics[0]["body"]
+
+
+def test_download_model_retries_a_stalled_download_without_xet(monkeypatch, tmp_path):
+    import subprocess
+    import sys
+    import types
+    hub = types.ModuleType("huggingface_hub"); hub.constants = types.SimpleNamespace(HF_HUB_CACHE=str(tmp_path))
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+    monkeypatch.setitem(sys.modules, "huggingface_hub.constants", hub.constants)
+    monkeypatch.setattr(P, "hf_repo_bytes", lambda repo, rev=None: 1000)
+    calls = []
+    real = subprocess.Popen
+
+    def fake_popen(args, env=None, **kw):
+        calls.append(env.get("HF_HUB_DISABLE_XET"))
+        if len(calls) == 1:   # first try: hangs with no bytes
+            return real([sys.executable, "-c", "import time; time.sleep(30)"], **kw)
+        folder = tmp_path / "models--org--m"; folder.mkdir(exist_ok=True); (folder / "w").write_bytes(b"0" * 1000)
+        return real([sys.executable, "-c", f"print({str(folder)!r})"], **kw)
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    seen = []
+    path = P.download_model(seen.append, "org/m", stall_s=0.3, every_s=0.1)
+    assert path.endswith("models--org--m")
+    assert calls == [None, "1"]                       # the retry runs without hf-xet
+    assert any("retry 1" in s.get("detail", "") for s in seen)
+
+
+def test_download_model_gives_up_after_attempts(monkeypatch, tmp_path):
+    import subprocess
+    import sys
+    import types
+    hub = types.ModuleType("huggingface_hub"); hub.constants = types.SimpleNamespace(HF_HUB_CACHE=str(tmp_path))
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+    monkeypatch.setitem(sys.modules, "huggingface_hub.constants", hub.constants)
+    monkeypatch.setattr(P, "hf_repo_bytes", lambda repo, rev=None: 0)
+    real = subprocess.Popen
+    monkeypatch.setattr(subprocess, "Popen", lambda args, env=None, **kw: real([sys.executable, "-c", "import time; time.sleep(30)"], **kw))
+    with pytest.raises(RuntimeError, match="no new bytes"):
+        P.download_model(lambda p: None, "org/m", stall_s=0.2, every_s=0.05, attempts=2)
