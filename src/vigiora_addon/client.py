@@ -62,6 +62,7 @@ class Client:
         self.token_id: int | None = None
         self.stopping = threading.Event()
         self._started = time.monotonic()
+        self._status: dict[str, Any] | None = None   # last status report (sent with every heartbeat)
         self._ssl = None if settings.verify_tls else ssl._create_unverified_context()  # noqa: SLF001 - opt-in for self-signed LAN servers
 
     @classmethod
@@ -229,8 +230,32 @@ class Client:
         self._request("POST", "/api/hal/metrics", body)
 
     def heartbeat(self, extra: Any = None) -> None:
-        """A metrics post with the add-on's uptime: the server shows the add-on as alive. Send one every 10 to 60 s."""
+        """A metrics post with the add-on's uptime: the server shows the add-on as alive. Send one every 10 to 60 s.
+
+        The last status report (status()) goes with it as extra.status."""
+        if self._status is not None:
+            if extra is None:
+                extra = {}
+            if isinstance(extra, dict) and "status" not in extra:
+                extra = {**extra, "status": self._status}
         self.post_metrics(uptime_sec=round(time.monotonic() - self._started, 1), extra=extra)
+
+    # ---- status report (what the add-on is doing, shown on its card) ----------------------------------------
+
+    def status(self, state: str = "working", *, cameras: int | None = None, rate: float | None = None,
+               rate_unit: str = "items", queue: int | None = None, model: str | None = None,
+               per_camera: Any = None) -> dict[str, Any]:
+        """Say what the add-on is doing; it goes with every heartbeat from now on (Vigiora Server 1.19 and later
+        show it on the add-on's card; older servers ignore it). Kept within the server's limits
+        (vigiora_addon.status.build). Never about resources: Vigiora measures those itself. Returns the report."""
+        from .status import build
+        self._status = build(state, cameras=cameras, rate=rate, rate_unit=rate_unit, queue=queue, model=model,
+                             per_camera=per_camera)
+        return self._status
+
+    def clear_status(self) -> None:
+        """Stop sending a status report."""
+        self._status = None
 
     # ---- events ---------------------------------------------------------
 

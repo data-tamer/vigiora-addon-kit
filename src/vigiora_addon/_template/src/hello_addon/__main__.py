@@ -15,8 +15,9 @@ log = logging.getLogger("hello_addon")
 
 
 class Hello:
-    def __init__(self, client):
+    def __init__(self, client, interval=30.0):
         self.client = client
+        self.interval = interval   # seconds between two hellos
         self.cameras = []          # ids of the cameras assigned to this add-on
         self.greeting = "hello"    # service-wide setting GREETING; a camera's own "greeting" wins
         self.camera_greeting = {}  # per-camera settings
@@ -41,12 +42,26 @@ class Hello:
         for cam in self.cameras:
             greeting = self.camera_greeting.get(cam) or self.greeting
             self.client.post_event("hello", monitor_id=cam, payload={"greeting": greeting, "n": self.count})
-        self.client.heartbeat(extra={"cameras": {str(c): {"hellos": self.count} for c in self.cameras}})
+        self.client.heartbeat(extra={"cameras": {str(c): {"hellos": self.count} for c in self.cameras},
+                                     "status": self.status()})
+
+    def status(self):
+        """What the add-on is doing, shown on its card in Vigiora ("Working · Cameras: 2 · 0.1 a second").
+        Optional; Vigiora Server 1.19 and later show it, older ones ignore it. Only these fields, at most 4 KB;
+        never about processor or memory (Vigiora measures those itself). See docs/how-to.md."""
+        per_second = 1 / self.interval if self.interval > 0 else 0
+        return {
+            "state": "working" if self.cameras else "waiting_for_cameras",
+            "cameras": len(self.cameras),
+            "rate": round(per_second * len(self.cameras), 1),
+            "rate_unit": "items",
+            "per_camera": [{"camera_id": c, "rate": round(per_second, 1)} for c in self.cameras[:64]],
+        }
 
 
 def run(client, interval):
     """Runs until client.stop() is called (the container's SIGTERM does that). Returns an exit code."""
-    hello = Hello(client)
+    hello = Hello(client, interval)
     try:
         for ev in client.events(poll_interval=interval, tick=True):
             hello.handle(ev)

@@ -93,7 +93,8 @@ Client.from_env(service_name="", env=None, **kw)   # env defaults to os.environ
 | `stream_config(camera_id) -> StreamConfig` | How to read a camera. `rtsp_urls(host="")` lists RTSP addresses, best first. |
 | `post_event(label, *, monitor_id=None, payload=None, detection=None) -> PostedEvent` | Posts a result. The label (cut to 64 characters) is listed on the camera's card. |
 | `post_metrics(*, extra=None, **fields)` | Posts metrics. All fields are optional numbers: `cpu_percent`, `mem_percent`, `uptime_sec`, ... |
-| `heartbeat(extra=None)` | A metrics post with the add-on's uptime. Send one every 10 to 60 seconds. |
+| `heartbeat(extra=None)` | A metrics post with the add-on's uptime. Send one every 10 to 60 seconds. Carries the status report. |
+| `status(state="working", *, cameras=None, rate=None, rate_unit="items", queue=None, model=None, per_camera=None) -> dict` | What the add-on is doing, shown on its card (Vigiora Server 1.19 and later). Sent with every heartbeat; `clear_status()` stops it. `vigiora_addon.status.RateMeter` gives the rate a second. See docs/protocol.md. |
 | `events(*, source="auto", poll_interval=None, tick=False)` | An iterator of `Event`, until `stop()`. |
 | `stop()` / `close()` | Ends `events()` and wakes any `sleep()`. Also called when a `with` block ends. |
 | `sleep(seconds) -> bool` | Sleeps, but wakes when stopped. True if stopping. |

@@ -1,4 +1,5 @@
 """Runs the add-on against the kit's fake Vigiora server. The fixtures come from vigiora-addon-kit (a pytest plugin)."""
+import json
 import threading
 
 import pytest
@@ -32,6 +33,15 @@ def test_posts_one_hello_per_assigned_camera(fake_vigiora, running):
 def test_sends_a_heartbeat(fake_vigiora, running):
     assert fake_vigiora.wait_for(lambda f: len(f.metrics) >= 1)
     assert "uptime_sec" in fake_vigiora.metrics[0]["body"]
+
+
+def test_says_what_it_is_doing(fake_vigiora, running):
+    """The status report on the add-on's card: its cameras and how many hellos a second (20 at 50 ms each)."""
+    assert fake_vigiora.wait_for(lambda f: any("status" in (m["body"].get("extra") or {}) for m in f.metrics))
+    s = next(m["body"]["extra"]["status"] for m in fake_vigiora.metrics if "status" in (m["body"].get("extra") or {}))
+    assert s["state"] == "working" and s["cameras"] == 2 and s["rate"] == 40.0 and s["rate_unit"] == "items"
+    assert [p["camera_id"] for p in s["per_camera"]] == [1, 2]
+    assert len(json.dumps(s).encode()) <= 4096
 
 
 def test_follows_a_new_camera(fake_vigiora, running):

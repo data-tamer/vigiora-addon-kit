@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The status report: an add-on may say what it is doing, and Vigiora Server 1.19 (API 1.193.0) shows it on the add-on's card ("Working · Cameras: 6 · 12 pictures a second · 3 waiting · Model: yolo-world-l"). `Client.status(state, cameras=, rate=, rate_unit=, queue=, model=, per_camera=)` keeps it and every `heartbeat()` sends it as `extra.status`; `Client.clear_status()` stops it. `vigiora_addon.status.build` applies the server's limits (known states and units, bounded numbers, a model name of 48 letters, digits, spaces and `. _ - + : ( ) /` with no link, 64 cameras, 4 KB in all) and `RateMeter` counts things done and gives the rate a second over the last minute, also per camera. It is never about resources: Vigiora measures what an add-on uses itself. See docs/protocol.md.
+- The bundled template reports its status out of the box (its cameras and how many hellos a second), with a test.
+
 ## 0.2.0 (2026-11-22)
 
 The compose checks are now an allow-list, the same as the server's and the cloud's (format 2 of the rules, with the fourth review round), and a build add-on's Dockerfile is checked too. An add-on that passed 0.1.0 may now be refused.

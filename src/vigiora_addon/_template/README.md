@@ -30,6 +30,14 @@ The text you are reading is the long description the Vigiora Community shows on 
 3. Ask only for the permissions you use (`permissions.scopes`).
 4. Replace the icon, the screenshot, this README and the how-to.
 
+## Say what it is doing
+
+Vigiora measures what your add-on uses (processor, memory, graphics memory, disk) and shows it on its card. Your
+add-on says what it is doing: `Hello.status()` in `src/hello_addon/__main__.py` goes with every heartbeat as
+`extra.status` (state, cameras, things a second, per camera; also `queue` and `model` if you have them). Keep the
+fields and limits of the kit's docs/protocol.md, "The status report" (at most 4 KB); with kit versions that have it,
+`client.status(...)` and `vigiora_addon.status.RateMeter` do it for you. Never put resource numbers there.
+
 ## Test it locally
 
 You need Python 3.10 or newer. The kit is not on a package index yet, so install it from a checkout first.

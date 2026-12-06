@@ -6,6 +6,9 @@ This guide is shown to the people who install your add-on. Write it for them.
 
 Hello Add-on posts a result with the label `hello` for every camera you assign to it, every 30 seconds. It does nothing else. It is meant to show that an add-on is installed and working.
 
+On its card in Vigiora (Vigiora Server 1.19 and later) it says what it is doing, for example "Working ·
+Cameras: 2 · 0.1 a second", next to what it uses (processor, memory, disk), which Vigiora measures itself.
+
 ## Set it up
 
 1. Install the add-on from the Add-ons page of your Vigiora server.
