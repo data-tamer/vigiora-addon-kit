@@ -46,7 +46,7 @@ for ev in client.events(poll_interval=30):
 | Enrol, token, `whoami`, assignments, settings, per-camera settings, stream config, post events, post metrics | **Works today** against Vigiora Server 1.7.0. These use the server's current protocol, which its own runners use. |
 | `events()` by polling: `addon.assignment_changed`, `addon.config_updated` | **Works today.** The kit compares what the server reports on each poll. |
 | `events(source="stream")`, a server-sent event stream (motion, alerts, camera changes pushed at once) | **Planned.** The server has no such stream yet. Its address and format are not defined, so the kit does not guess them. `source="auto"` will use it when it exists. |
-| Posting detections (boxes, snapshots) with `post_event(detection=...)` | Works for Vigiora's own detection services only. The server refuses it from other add-ons ("this service does not report detections"). |
+| Posting detections (boxes, confidence) with `post_event(detection=...)` | **Works today** from Vigiora Server 1.7.4 for add-ons whose manifest asks for `alerts:write`. Labels must start with one of the add-on's declared label prefixes. Pictures (`snapshot_jpeg`, `crop_jpeg`) are refused from add-ons, and the server limits how many detections an add-on can send per minute (HTTP 429). |
 | Settings and views declared in the manifest, permission scopes | **Planned.** The cloud checks their shape. The server does not act on them yet. |
 | Installing an add-on from a repository on the server | **Planned.** Today the server installs only Vigiora's own runners. |
 
